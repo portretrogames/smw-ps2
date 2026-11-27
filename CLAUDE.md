@@ -1,4 +1,4 @@
-# CLAUDE.md — Super Mario World, port SNES → PS2 (<PREENCHER: código do disco/ISO oficial? hoje a ISO de teste usa SMWG_000.01>), Retrogames
+# CLAUDE.md — Super Mario World, port SNES → PS2 (ID do disco/ISO: `SMWG_000.01`, o ID homebrew oficial deste port; vem de `BOOT2 = cdrom0:\SMWG_000.01;1` em `Fonte/gerar_iso.py` e no gravador; não trocar sem pedido), Retrogames
 
 Este arquivo tem só o que é estável (arquitetura, regras, comandos, ciclo de trabalho).
 O estado do projeto (versão atual, bugs abertos, o que foi testado onde) fica em
@@ -32,7 +32,10 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 
 ## Limites do PS2 (não extrapolar)
 - EE R5900 a 294,912 MHz; FPU só precisão simples e não-IEEE. GS 4 MB, SPU2 2 MB.
-- RAM: <PREENCHER: tamanho do ELF + bss e folga do heap nos 32 MB>.
+- RAM: `Fonte/build/game.elf` carregado = **3,57 MB** (text 1,03 MB, data 0,26 MB, bss 2,28 MB; medido em
+  27/11/2026 com `mips64r5900el-ps2-elf-size`), muita folga nos 32 MB. O `APPS/SMW/SMW.ELF` (strip) tem ~1,29 MB.
+  **Regra: medir após cada versão nova** (o `check.sh` mostra) e conferir folga para o heap, a ROM
+  (512 KB) e o buffer do ZIP; anote no LEIA-PRIMEIRO se mudar muito.
 - Pendrive/Memory Card: gravar para o jogo; o som fica mudo na gravação (`som_mudo`).
   Salvar só quando mudou (`smw_save_unchanged`).
 - **Ritmo fixo:** o motor dá 60 passos/s e o port desenha 1 em 2 (30 imagens/s, 2 quadros da
@@ -83,9 +86,11 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
   e `PATH` com `$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin`.
 - **Build:** `make -C Fonte -j4` → `APPS/SMW/SMW.ELF` (o `Fonte/Makefile` compila todos os
   `.c` de `Fonte/ps2/`; arquivo novo não precisa mexer nele).
-- **Verificação rápida:** não há `check.sh` neste port. Use o build + `python3 testes/rodar_todos.py
-  "../ROM/Super Mario World (USA).zip"` (~8 min; `--rapido`, `--so a,b`, `--lista`).
-  <PREENCHER: criar um check.sh (build + git) como o do SOTN?>
+- **Verificação rápida:** `./check.sh` (build `make -C Fonte -j4`, tamanho do ELF, avisos do gcc
+  e `git status` sem arquivo do jogo; sai com código != 0 se falhar). `./check.sh --testes`
+  também roda `testes/rodar_todos.py --rapido`. A suíte completa é
+  `python3 testes/rodar_todos.py "../ROM/Super Mario World (USA).zip"` (~8 min; `--rapido`,
+  `--so a,b`, `--lista`). Rodar o `./check.sh` antes de cada commit.
 - **Testes isolados:** em `testes/` (`testar_salas.py`, `testar_percurso.py`, `ritmo.c`,
   `opcoes.c`, `trapacas.c`, `registro.c`, `palavras_grandes.c`, `largo_mario.c`...); o uso de
   cada um está no começo do arquivo e no `README.md`. Gravador: `node Gravador/testes/testar_nucleo.js`.
@@ -98,9 +103,12 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 - **Versão nova e pacotes:** `#define SMW_VERSAO` em `Fonte/ps2/main.c`, `LEIA-ME.txt`, SHA-256 no
   `README.md`, depois `python3 Fonte/fazer_pacotes.py --simular` e sem `--simular` (publica em
   `ELF OU ISO TESTE` e `../Github`). Lista completa no LEIA-PRIMEIRO.
-- **Bancada (PS2 real):** <PREENCHER: existe script de bancada (ps2link/wLaunchELF) neste port, ou o
-  teste é só pelo OPL do dono?>. Se usar a bancada: trava `/tmp/ps2_bancada.lock`; ao terminar,
-  `ps2ctl off`.
+- **Bancada (PS2 real):** este port não tem script de bancada próprio (nada no repositório nem
+  em `../INSTRUÇÕES IA`). O teste do dono é pelo OPL (pendrive/ISO). A bancada usa os scripts
+  gerais de `~/cap_tmp` (`volta_ps2link.sh`, `esperar_ps2link.sh`, `ciclo_mc.sh`...), que não
+  são deste projeto: leia o script antes de usar. Se usar a bancada: trava
+  `/tmp/ps2_bancada.lock`; ao terminar, `ps2ctl off`. Script próprio ainda não existe: se for
+  criado, guardar em `testes/` e citar aqui.
 - **Revisão:** `~/PROJETOS/revisar.sh HEAD~1` → `revisoes/<data>-completa.md`. Arquivo novo só
   entra no diff com `git add -N <arquivo>`.
 
