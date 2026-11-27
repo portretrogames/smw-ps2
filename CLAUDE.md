@@ -1,0 +1,117 @@
+# CLAUDE.md — Super Mario World, port SNES → PS2 (<PREENCHER: código do disco/ISO oficial? hoje a ISO de teste usa SMWG_000.01>), Retrogames
+
+Este arquivo tem só o que é estável (arquitetura, regras, comandos, ciclo de trabalho).
+O estado do projeto (versão atual, bugs abertos, o que foi testado onde) fica em
+`../INSTRUÇÕES IA/LEIA-PRIMEIRO.md`; os erros já vistos e corrigidos, em
+`../INSTRUÇÕES IA/erros/CATALOGO-DE-ERROS.md`. Regras do time (Copilot, revisores,
+nunca apagar sem perguntar, bancada): `~/PROJETOS/CLAUDE.md`. Regras comuns dos ports e
+notas do SNES (65C816, PPU, APU): `~/PROJETOS/PORT RETROGAMES/CLAUDE.md`.
+Auditoria: `../INSTRUÇÕES IA/AUDITORIA.md`. Referências do SNES (só consulta, nada vai
+para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLISTS.md` neste port.
+
+## Sobre o projeto
+<!-- O revisar.sh manda esta seção (até o próximo "## ") aos revisores: mantenha curta. -->
+- **Dono:** Guilherme (Retrogames Patos de Minas). Publicado como Retrogames (`portretrogames`).
+- **Base:** `snesrev/smw` (o jogo reescrito em C, MIT, em `Fonte/engine/src/`, com PPU/APU/DSP em
+  `snes/`) + PPU otimizada do port de blashy101 (MIT) + `audsrv` do PS2SDK com o volume do PCM
+  corrigido (`Fonte/audsrv/`) + camada PS2 nossa em `Fonte/ps2/`. Port nativo, sem emulador
+  de CPU. Mudanças nossas no motor: `largo.c` (16:9), `ptbr*.c/.h` (tradução PT-BR).
+- **Partes do backend:** vídeo gsKit (`main.c`, `intro.c`, `formato.c`); som `audsrv` 32 kHz;
+  controle libpad; pendrive e Memory Card/save/ajustes (`files.c`); ligação com o motor e save
+  (`game.c`); ritmo de quadros (`ritmo.c`); trapaças (`trapacas.c`); log (`registro.c`).
+- **Pacote:** `SMW.ELF` + `title.cfg` + `TRAPACAS.TXT` (em `APPS/SMW/`), ISO de teste (tem a ROM,
+  só no PC do dono) e `Gravador_SMW_PS2.html` (página que confere a ROM e grava no pendrive;
+  ELF embutido, sem ROM). A ROM do usuário é lida em tempo de execução (`SMW.ZIP`/ISO).
+- **Para os revisores, nesta ordem (só defeito real; sem estilo; categoria sem achado =
+  "nenhum"):** ROM/estado do SNES mal lido (banco, 8/16 bits, endereço de 24 bits, RAM `g_ram`
+  indexada fora do limite); DMA do GS desalinhado/cache; corrida entre threads ou DMA e CPU
+  (som e laço do jogo); malloc/pilha grande no laço; float/double novo em caminho quente;
+  mudança no motor que altera o jogo (RAM, sorteios, imagem) sem querer; guarda removida
+  (conferência do save, `smw_save_unchanged`); espera de hardware sem saída. O que o PCSX2
+  aceita e o console não pesa mais.
+
+## Limites do PS2 (não extrapolar)
+- EE R5900 a 294,912 MHz; FPU só precisão simples e não-IEEE. GS 4 MB, SPU2 2 MB.
+- RAM: <PREENCHER: tamanho do ELF + bss e folga do heap nos 32 MB>.
+- Pendrive/Memory Card: gravar para o jogo; o som fica mudo na gravação (`som_mudo`).
+  Salvar só quando mudou (`smw_save_unchanged`).
+- **Ritmo fixo:** o motor dá 60 passos/s e o port desenha 1 em 2 (30 imagens/s, 2 quadros da
+  TV cada). Não voltar a 60 sem pedido (catálogo N17); mudar o `ritmo.c` só com
+  `testes/ritmo.c` passando. O som é gerado a cada passo, então jogo e TV andam juntos.
+- Quadro do SNES 256 × 224; 16:9 (43 colunas extras de cada lado) só no 480p. Imagem sempre
+  nítida (NEAREST), sem suavização nem scanlines (N11). Números medidos: LEIA-PRIMEIRO.
+  ELF com log distorce o tempo.
+
+## Regras
+1. **Leia antes de mexer** no LEIA-PRIMEIRO e no catálogo de erros; ao corrigir um erro
+   novo, acrescente uma linha no catálogo.
+2. **Nada do jogo no git nem no pacote:** ROM (`.sfc`/`.smc`/`.zip`), ISO, `.srm`/`.bak`, `*.elf`
+   fora de `APPS/`, `Fonte/build/`, logs, `ROM/`. Não extraia gráficos ou sons da ROM para o
+   projeto: tudo vem da ROM do jogador em tempo de execução. `git status` antes de cada commit.
+3. **Licença:** snesrev e blashy101 são MIT; audsrv LGPL; textos em `Licencas/`. Arquivo novo
+   nosso segue o padrão do arquivo vizinho. A tela 16:9 foi escrita aqui, sem usar o código do
+   projeto do blashy101 que tem outra licença (README, créditos).
+4. **Português** nas respostas, nos comentários e nas mensagens de commit.
+5. **Tipos no EE:** `long` e ponteiros têm 64 bits; os tipos do motor (`Fonte/compat/ints.h`,
+   `types.h`) devem ser de tamanho fixo.
+6. **O PCSX2 perdoa o que o console não perdoa** (regras comuns). Todo achado de vídeo/fase/
+   Memory Card se confirma no console; o PCSX2 mostra o NTSC sempre com 640 pontos e espreme
+   os modos de 1280 (catálogo P14): isso não é erro do port.
+7. **Motor fiel ao jogo:** mudança só de desenho ou de PC não pode mudar o jogo. Compare RAM,
+   sorteios e imagem com a versão anterior (`testes/percurso.c`, `testar_percurso.py`).
+8. **Conferir contra a ROM:** funções do motor trazem o endereço original em comentário
+   (`// 0080e8` = `$00:80E8`). Cite o endereço de 24 bits `$BB:OOOO`. ROM LoROM 512 KB; nunca
+   altere a ROM do usuário. Variáveis da RAM: `Fonte/engine/src/variables.h`. Detalhes
+   (8/16 bits depois de `SEP`/`REP`, bancos) no LEIA-PRIMEIRO, seção "Conferir o C contra a ROM".
+9. **Trapaças** só de RAM (Pro Action Replay), aplicadas antes da lógica; valores não são
+   conferidos (revisão Codex da v0.14). Game Genie não vale (muda a ROM).
+10. **Código de terceiros** (`engine/src/snes/`, `audsrv`): mudança mínima e comentada; gates dos
+    testes não se afrouxam para passar.
+11. **Flags fixas** (`Fonte/Makefile`: `-std=gnu11 -O2 -G0 -fno-strict-aliasing -fwrapv`): não
+    trocar flag para calar aviso. O ELF é reprodutível (mesmo código, mesmo SHA-256).
+12. **Diga onde testou:** PC (testes), PCSX2, OPL (pendrive/ISO) ou console real; o dono
+    testa no PS2 de verdade pelo OPL, cabo AV e às vezes HDMI.
+13. **Não invente API:** confira em `$PS2SDK/ee/include` e nas fontes do gsKit/PS2SDK.
+14. **Toolchain das versões publicadas:** ps2dev v2.0.0 (GCC 15.2.0) em `/opt/ps2dev`. O
+    `~/ps2dev/ps2dev` do PC dá outro SHA-256; trocar só com pedido e teste no console.
+15. **Arquivo enviado para o PC do dono:** confira o `sha256sum` lá antes de dar por feito.
+16. Nunca `git push --force`; push, tag e release só quando o dono pedir (repositório público;
+    `../Github/COMO-PUBLICAR.md`).
+
+## Comandos (dentro de `Codigo/`)
+- **Ambiente (PC):** `export PS2DEV=~/ps2dev/ps2dev PS2SDK=$PS2DEV/ps2sdk GSKIT=$PS2DEV/gsKit`
+  e `PATH` com `$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2SDK/bin`.
+- **Build:** `make -C Fonte -j4` → `APPS/SMW/SMW.ELF` (o `Fonte/Makefile` compila todos os
+  `.c` de `Fonte/ps2/`; arquivo novo não precisa mexer nele).
+- **Verificação rápida:** não há `check.sh` neste port. Use o build + `python3 testes/rodar_todos.py
+  "../ROM/Super Mario World (USA).zip"` (~8 min; `--rapido`, `--so a,b`, `--lista`).
+  <PREENCHER: criar um check.sh (build + git) como o do SOTN?>
+- **Testes isolados:** em `testes/` (`testar_salas.py`, `testar_percurso.py`, `ritmo.c`,
+  `opcoes.c`, `trapacas.c`, `registro.c`, `palavras_grandes.c`, `largo_mario.c`...); o uso de
+  cada um está no começo do arquivo e no `README.md`. Gravador: `node Gravador/testes/testar_nucleo.js`.
+- **ISO:** `python3 Fonte/gerar_iso.py APPS/SMW/SMW.ELF "../ROM/Super Mario World (USA).zip"
+  "../ELF OU ISO TESTE/SMWG_000.01.Super Mario World.iso"` (precisa de `pycdlib`).
+- **Gravador:** `python3 Gravador/gerar_gravador.py "../ELF OU ISO TESTE/Gravador_SMW_PS2.html"`.
+- **PCSX2 (vídeo/fluxo):** `sh testes/video_pcsx2/rodar_modos.sh <iso> <pasta nova> [modos]` e
+  `python3 testes/video_pcsx2/analisar.py <pasta>`; `pcsx2_auto.py` (`--elf`, `--cartao`, `--audio`).
+  Precisa de Xvfb, PCSX2 em `~/work/squashfs-root` e BIOS.
+- **Versão nova e pacotes:** `#define SMW_VERSAO` em `Fonte/ps2/main.c`, `LEIA-ME.txt`, SHA-256 no
+  `README.md`, depois `python3 Fonte/fazer_pacotes.py --simular` e sem `--simular` (publica em
+  `ELF OU ISO TESTE` e `../Github`). Lista completa no LEIA-PRIMEIRO.
+- **Bancada (PS2 real):** <PREENCHER: existe script de bancada (ps2link/wLaunchELF) neste port, ou o
+  teste é só pelo OPL do dono?>. Se usar a bancada: trava `/tmp/ps2_bancada.lock`; ao terminar,
+  `ps2ctl off`.
+- **Revisão:** `~/PROJETOS/revisar.sh HEAD~1` → `revisoes/<data>-completa.md`. Arquivo novo só
+  entra no diff com `git add -N <arquivo>`.
+
+## Ciclo de cada tarefa
+1. Ler os arquivos envolvidos e o catálogo de erros.
+2. Plano curto (até 5 itens), os 2 maiores riscos e o que está sendo assumido.
+3. Mudança pequena e no lugar certo (`Fonte/ps2/`, `Fonte/engine/src/largo.c`/`ptbr*`,
+   `Gravador/`, `testes/`).
+4. Build sem warnings novos e os testes do que mexeu (`rodar_todos.py` no fim); o que for de
+   vídeo/ritmo/save/hardware, também no console.
+5. Commit (português, com as linhas de coautoria), `revisar.sh HEAD~1`, conferir cada
+   achado (descartados com o motivo), pacotes se for versão nova.
+6. Atualizar o LEIA-PRIMEIRO (e o catálogo, se foi erro) e reportar: o que mudou, onde foi
+   testado (PC, PCSX2 ou console) e como conferir no console.
