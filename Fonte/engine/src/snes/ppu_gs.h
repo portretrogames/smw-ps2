@@ -12,7 +12,7 @@
    Os Z (byte alto do PpuZbufType do desenhador):
      fundo 0x05; BG1 0xC0/0x80; BG2 0xB1/0x71; BG3 0xF2 ou 0x32 (bit 3 do $2105)/0x12;
      OBJ (p*4+2)*16 + 4 (paletas 4-7) ou + 6 (paletas 0-3);
-     camadas da tela secundária na mistura do fundo: 0x06-0x10 (acima do fundo e abaixo
+     camadas da tela secundária na mistura do fundo: 0x06-0x0C (acima do fundo e abaixo
      de qualquer camada da tela principal), na mesma ordem.
    Este arquivo não conhece o GS: quem desenha é o "alvo" (PpuGsAlvo). */
 #ifndef SNES_PPU_GS_H
