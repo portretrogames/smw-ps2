@@ -173,6 +173,10 @@ int main(int argc, char **argv) {
     ow_players_map[0] = sala >> 8;
     misc_subscreen_exit_entrance_number_lo[0] = sala & 0xff;
     misc_game_mode = 0x11;
+    /* Como no jogo (catalogo A12): o apagar do mapa deixa o mosaico em 0xF0 e o acender da
+       sala desce ate 0x00. A copia da RAM e de dentro de uma fase (0x00): sem isto a sala
+       inteira ficava com mosaico 2 nas camadas 1 e 2. */
+    mirror_mosaic_size_and_bgenable = 0xF0;
     /* Maior folga vista em cada lado (-1: nunca encostou) e a câmera. */
     int folga[2] = {-1, -1}, cam_folga[2] = {0, 0}, rolagem = -1, telas = 0, forma = 0, sprite = 0;
     bool gravou[2] = {false, false}, conferiu = false;

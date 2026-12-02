@@ -1,0 +1,530 @@
+/* Alvo do desenho pelo GS no PS2 (veja gs_ps2.h e engine/src/snes/ppu_gs.h).
+   Adaptado do ps2/gs_ps2.c do port do Rock n' Roll Racing (v4l): o pacote do GIF em dois
+   buffers, o contexto 2 devolvido ao gsKit, os caches de tiles em PSMT4 com a CLUT da
+   CGRAM e os OBJ por linha numa camada CT32 com o Z no alfa. Diferenças no Mario: sem
+   tiles de 8 bpp; peças da fonte extra (ptbr.h) num cache próprio; as cores já vêm
+   prontas do motor (com o brilho), então não há passada de brilho; CLUTs da mistura do
+   fundo (as camadas da tela secundária); a VRAM do SNES é comparada com uma cópia a
+   cada quadro (o motor escreve nela direto, sem gancho).
+
+   VRAM do GS (cada área numa página de 8 KB):
+     Z 32 bits 256x224; 2 bpp PSMT4 512x512 (64 tiles por linha); 4 bpp PSMT4 256x512 (32
+     por linha); fonte extra PSMT4 128x32 (16 por linha); CLUTs CT32 64x64 (um bloco 8x8
+     por paleta de 16: 0-7 4 bpp, 8-15 2 bpp, 16-23 4 bpp da mistura, 24-31 2 bpp da
+     mistura); OBJ CT32 256x224.
+   Teste de Z "maior" com o Z da ppu_gs.h; teste de alfa tira o índice 0 (alfa 0). */
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <kernel.h>
+#include <timer.h>
+#include "gs_ps2.h"
+#include "src/ptbr.h"
+/* As duas funções da libdma do ps2sdk (dma.h). O dma.h não entra aqui: o dma_reset dele
+   tem o mesmo nome do dma_reset do motor (snes/dma.h, que vem com a ppu.h). O canal do
+   GIF é o 2 nos dois (DMA_CHANNEL_GIF do dmaKit do gsKit). */
+extern int dma_channel_wait(int channel, int timeout);
+extern int dma_channel_send_normal(int channel, void *data, int qwc, int flags, int spr);
+
+typedef unsigned long long u64x;
+
+/* registradores do GS (contexto 2 onde há dois) */
+enum {
+  R_PRIM = 0x00, R_RGBAQ = 0x01, R_UV = 0x03, R_XYZ2 = 0x05, R_TEX0_2 = 0x07, R_CLAMP_2 = 0x09,
+  R_TEX1_2 = 0x15, R_XYOFFSET_2 = 0x19, R_TEXFLUSH = 0x3f, R_SCISSOR_2 = 0x41, R_ALPHA_2 = 0x43,
+  R_TEST_2 = 0x48, R_FRAME_2 = 0x4d, R_ZBUF_2 = 0x4f, R_BITBLTBUF = 0x50, R_TRXPOS = 0x51,
+  R_TRXREG = 0x52, R_TRXDIR = 0x53
+};
+enum { PSM_CT32 = 0x00, PSM_T4 = 0x14, PSMZ_32 = 0x00 };
+enum { ATST_EQUAL = 4, ATST_GREATER = 6, ZTST_ALWAYS = 1, ZTST_GREATER = 3 };
+enum { LINHAS = PPU_GS_LINHAS, Z_FUNDO = 0x05 };
+
+#define TAG(nloop, eop, flg, nreg) ((u64x)(nloop) | ((u64x)(eop) << 15) | ((u64x)(flg) << 58) | ((u64x)(nreg) << 60))
+#define TEX0(tbp, tbw, psm, tw, th, cbp, cld) \
+  ((u64x)(tbp) | ((u64x)(tbw) << 14) | ((u64x)(psm) << 20) | ((u64x)(tw) << 26) | ((u64x)(th) << 30) | \
+   (1ull << 34) /* TCC */ | (1ull << 35) /* DECAL */ | ((u64x)(cbp) << 37) | ((u64x)(cld) << 61))
+#define TEST(ate, atst, aref, zte, ztst) \
+  ((u64x)(ate) | ((u64x)(atst) << 1) | ((u64x)(aref) << 4) | ((u64x)(zte) << 16) | ((u64x)(ztst) << 17))
+#define PRIM_SPRITE(tme, abe) (6ull | ((u64x)(tme) << 4) | ((u64x)(abe) << 6) | (1ull << 8) | (1ull << 9))
+#define XYZ(x, y, z) ((u64x)(((2048 + (x)) << 4) & 0xffff) | ((u64x)(((2048 + (y)) << 4) & 0xffff) << 16) | ((u64x)(z) << 32))
+#define UV(u, v) ((u64x)((u) & 0x3fff) | ((u64x)((v) & 0x3fff) << 16))
+#define SCISSOR(x0, x1, y0, y1) ((u64x)(x0) | ((u64x)(x1) << 16) | ((u64x)(y0) << 32) | ((u64x)(y1) << 48))
+
+/* pacote do GIF: dois alternados, um vai ao GIF pela DMA enquanto o EE monta o outro */
+enum { PAC_QW = 32768 };
+static u64x g_pacs[2][PAC_QW * 2] __attribute__((aligned(64)));
+static u64x *g_pac = g_pacs[0];
+static unsigned g_pac_i;
+static bool g_em_voo, g_devolver, g_falhou;
+static unsigned g_n;   /* em u64 */
+static unsigned g_ad;  /* início do bloco A+D aberto (+1), 0 = nenhum */
+
+static struct {
+  bool pronto, quadro;  /* quadro: o começo do quadro (caches) já foi */
+  uint32_t alvo, z, c2, c4, cx, clut, obj;  /* endereços em bytes */
+  const uint32_t *linhas;                   /* o renderBuffer (256 por linha) */
+  uint8_t m2[512][256] __attribute__((aligned(16)));
+  uint8_t m4[512][128] __attribute__((aligned(16)));
+  uint8_t mx[32][64] __attribute__((aligned(16)));
+  uint16_t sombra[0x8000] __attribute__((aligned(16)));
+  uint16_t sombra_extra[64 * 8];
+  uint8_t sujo2[4096 / 8], lsujo2[64], sujo4[2048 / 8], lsujo4[64];
+  bool sujo_extra, tudo_sujo;
+  uint32_t normal[256], fundo[256];
+  bool clut_ok;
+  uint32_t clutimg[64 * 64] __attribute__((aligned(16)));
+  /* tiles da faixa, por grupo: 0-7 2 bpp, 8-15 4 bpp, 16-23 fonte extra (+24: mistura) */
+  uint16_t ordem[8192];
+  /* OBJ da linha y: pontos CT32 (Z no alfa) nas colunas ox0..ox1-1 (múltiplos de 4) */
+  uint8_t tem_obj[LINHAS];
+  uint16_t ox0[LINHAS], ox1[LINHAS];
+  uint32_t objpix[LINHAS][256] __attribute__((aligned(16)));
+  uint32_t z_obj[8];   /* Z usados pelos OBJ (um bit por valor) */
+  uint8_t soft[LINHAS];
+} S __attribute__((aligned(64)));
+
+/* tempos para o medidor (Count do EE), zerados por smw_gs_tempos */
+static SmwGsTempos g_t;
+
+static GSGLOBAL *g_gs;
+static uint32_t g_esp4[256];   /* bit (7-k) do byte no bit 0 do nibble k */
+static uint8_t g_bloco_x[32], g_bloco_y[32];
+
+/* ---------------------------------------------------------------- pacote --- */
+static void envia(void) {
+  if (g_falhou) { g_n = 0; g_ad = 0; return; }
+  if (g_ad) { g_pac[g_ad - 1u] |= (u64x)((g_n - g_ad - 1u) / 2u); g_ad = 0; }
+  if (!g_n) return;
+  g_pac[g_n++] = TAG(0, 1, 0, 0); g_pac[g_n++] = 0;  /* fim do pacote (EOP) */
+  FlushCache(0);
+  /* espera limitada (~1 s) pelo envio anterior: se o GIF não andar, o desenho volta ao
+     software (main.c); sem esperar este terminar (o próximo pacote é o outro buffer) */
+  const uint32_t t0 = cpu_ticks();
+  const bool esperou = dma_channel_wait(DMA_CHANNEL_GIF, 100000000) >= 0;
+  g_t.espera += cpu_ticks() - t0;
+  if (!esperou || dma_channel_send_normal(DMA_CHANNEL_GIF, g_pac, (int)(g_n / 2u), 0, 0) < 0) {
+    if (!g_falhou) printf("SMW GS: o canal do GIF nao respondeu; desenho volta ao EE\n");
+    g_falhou = true;
+    g_n = 0;
+    return;
+  }
+  g_em_voo = true;
+  g_pac_i ^= 1u;
+  g_pac = g_pacs[g_pac_i];
+  g_n = 0;
+}
+static void ad(unsigned reg, u64x v);
+static void fecha_ad(void);
+/* O gsKit alterna os contextos a cada troca de tela: depois do nosso desenho, o contexto
+   2 volta ao que o gsKit deixou (FRAME e SCISSOR dos dois o gsKit_setactive refaz). */
+static void restaura_gskit(void) {
+  GSGLOBAL *g = g_gs;
+  ad(R_TEST_2, GS_SETREG_TEST(g->Test->ATE, g->Test->ATST, g->Test->AREF, g->Test->AFAIL,
+                              g->Test->DATE, g->Test->DATM, g->Test->ZTE, g->Test->ZTST));
+  ad(R_ZBUF_2, GS_SETREG_ZBUF(g->ZBuffer / 8192u, g->PSMZ, g->ZBuffering == GS_SETTING_ON ? 0 : 1));
+  ad(R_XYOFFSET_2, GS_SETREG_XYOFFSET(g->OffsetX, g->OffsetY));
+  ad(R_ALPHA_2, g->PrimAlpha);
+  ad(R_CLAMP_2, GS_SETREG_CLAMP(g->Clamp->WMS, g->Clamp->WMT, g->Clamp->MINU, g->Clamp->MAXU,
+                                g->Clamp->MINV, g->Clamp->MAXV));
+  ad(R_TEX1_2, 0);
+  fecha_ad();
+}
+static void envia_e_devolve(void) {
+  restaura_gskit();
+  envia();
+  g_devolver = true;
+}
+void smw_gs_devolve(void) {
+  if (g_em_voo) {
+    const uint32_t t0 = cpu_ticks();
+    if (!g_falhou && dma_channel_wait(DMA_CHANNEL_GIF, 100000000) < 0) {
+      printf("SMW GS: o canal do GIF nao respondeu; desenho volta ao EE\n");
+      g_falhou = true;
+    }
+    g_t.espera += cpu_ticks() - t0;
+    g_em_voo = false;
+  }
+  if (g_devolver) {
+    g_devolver = false;
+    if (!g_falhou) gsKit_setactive(g_gs);
+  }
+}
+static void cabe(unsigned qw) { if (g_n / 2u + qw + 16u > PAC_QW) envia(); }
+static void ad(unsigned reg, u64x v) {
+  if (g_n / 2u + 20u > PAC_QW) envia();
+  if (!g_ad) { g_pac[g_n++] = TAG(0, 0, 0, 1); g_pac[g_n++] = 0xe; g_ad = g_n - 1u; }
+  g_pac[g_n++] = v; g_pac[g_n++] = reg;
+}
+static void fecha_ad(void) {
+  if (g_ad) { g_pac[g_ad - 1u] |= (u64x)((g_n - g_ad - 1u) / 2u); g_ad = 0; }
+}
+/* Transferência da memória do EE para a do GS; devolve onde escrever os dados (qw). */
+static u64x *imagem(uint32_t dbp, unsigned dbw, unsigned psm, unsigned x, unsigned y, unsigned w, unsigned h, unsigned qw) {
+  fecha_ad();
+  cabe(qw + 24u);  /* TRXDIR e os dados no mesmo pacote */
+  ad(R_BITBLTBUF, ((u64x)dbp << 32) | ((u64x)dbw << 48) | ((u64x)psm << 56));
+  ad(R_TRXPOS, ((u64x)x << 32) | ((u64x)y << 48));
+  ad(R_TRXREG, (u64x)w | ((u64x)h << 32));
+  ad(R_TRXDIR, 0);
+  fecha_ad();
+  g_pac[g_n++] = TAG(qw, 0, 2, 0); g_pac[g_n++] = 0;
+  u64x *d = &g_pac[g_n];
+  g_n += qw * 2u;
+  return d;
+}
+
+/* ------------------------------------------------------------ preparo --- */
+bool smw_gs_prepara(GSGLOBAL *gs, uint32_t alvo, const uint32_t *linhas) {
+  /* número de cada bloco 8x8 numa página PSMCT32 (8 x 4 blocos), como o GS guarda */
+  static const uint8_t bl[4][8] = {{0,1,4,5,16,17,20,21},{2,3,6,7,18,19,22,23},{8,9,12,13,24,25,28,29},{10,11,14,15,26,27,30,31}};
+  S.pronto = false;
+  g_gs = gs;
+  S.linhas = linhas;
+  if (alvo & 8191u) {
+    printf("SMW GS: textura do quadro fora de uma pagina (%lx)\n", (unsigned long)alvo);
+    return false;
+  }
+  /* Z 224 KB, 2 bpp 128 KB, 4 bpp 64 KB, fonte extra 8 KB, CLUT 16 KB, OBJ 224 KB */
+  const uint32_t tam = 229376u + 131072u + 65536u + 8192u + 16384u + 229376u;
+  uint32_t base = gsKit_vram_alloc(gs, tam + 8192u, GSKIT_ALLOC_USERBUFFER);
+  if (base == GSKIT_ALLOC_ERROR) {
+    printf("SMW GS: sem VRAM para o desenho pelo GS (%lu bytes)\n", (unsigned long)tam);
+    return false;
+  }
+  uint32_t a = (base + 8191u) & ~8191u;
+  S.alvo = alvo; S.z = a; a += 229376u; S.c2 = a; a += 131072u; S.c4 = a; a += 65536u;
+  S.cx = a; a += 8192u; S.clut = a; a += 16384u; S.obj = a;
+  for (unsigned b = 0; b < 256u; b++) {
+    uint32_t v = 0;
+    for (unsigned k = 0; k < 8u; k++) v |= (uint32_t)((b >> (7u - k)) & 1u) << (4u * k);
+    g_esp4[b] = v;
+  }
+  for (unsigned y = 0; y < 4u; y++)
+    for (unsigned x = 0; x < 8u; x++) g_bloco_x[bl[y][x]] = (uint8_t)x, g_bloco_y[bl[y][x]] = (uint8_t)y;
+  smw_gs_tudo_sujo();
+  S.quadro = false;
+  memset(S.tem_obj, 0, sizeof(S.tem_obj));
+  memset(S.soft, 0, sizeof(S.soft));
+  memset(S.z_obj, 0, sizeof(S.z_obj));
+  /* um envio ainda na DMA termina antes de o estado recomeçar */
+  if (g_em_voo) {
+    if (dma_channel_wait(DMA_CHANNEL_GIF, 100000000) < 0) { g_falhou = true; return false; }
+    g_em_voo = false;
+  }
+  g_n = 0; g_ad = 0;
+  g_devolver = false;
+  g_pac_i = 0; g_pac = g_pacs[0];
+  S.pronto = true;
+  printf("SMW GS: alvo %lx z %lx c2 %lx c4 %lx cx %lx clut %lx obj %lx fim %lx\n",
+         (unsigned long)S.alvo, (unsigned long)S.z, (unsigned long)S.c2, (unsigned long)S.c4,
+         (unsigned long)S.cx, (unsigned long)S.clut, (unsigned long)S.obj, (unsigned long)(S.obj + 229376u));
+  return true;
+}
+
+bool smw_gs_pronto(void) { return S.pronto && !g_falhou; }
+
+void smw_gs_tempos(SmwGsTempos *t) {
+  *t = g_t;
+  memset(&g_t, 0, sizeof(g_t));
+}
+
+void smw_gs_tudo_sujo(void) {
+  S.tudo_sujo = true;
+  S.clut_ok = false;
+}
+
+/* ------------------------------------------------------- caches de tiles --- */
+/* Compara a VRAM do SNES com a cópia e marca os tiles que mudaram (16 bytes = um tile de
+   2 bpp; um de 4 bpp são dois seguidos). Lê a VRAM de 64 em 64 bits (ld do R5900 pede
+   endereço múltiplo de 8): o ppu_init reserva a Ppu com memalign(64) e a vram fica num
+   múltiplo de 16 dentro dela (conferido aqui; revisão 1). */
+_Static_assert(offsetof(Ppu, vram) % 16 == 0, "Ppu.vram fora de um múltiplo de 16");
+static void marca_sujos(const Ppu *p) {
+  if (S.tudo_sujo) {
+    memset(S.sujo2, 0xff, sizeof(S.sujo2)); memset(S.lsujo2, 1, sizeof(S.lsujo2));
+    memset(S.sujo4, 0xff, sizeof(S.sujo4)); memset(S.lsujo4, 1, sizeof(S.lsujo4));
+    memcpy(S.sombra, p->vram, sizeof(S.sombra));
+    S.sujo_extra = true;
+    S.tudo_sujo = false;
+  } else {
+    const u64x *v = (const u64x *)p->vram;
+    u64x *s = (u64x *)S.sombra;
+    for (unsigned u = 0; u < 4096u; u++, v += 2, s += 2) {
+      if (v[0] == s[0] && v[1] == s[1]) continue;
+      s[0] = v[0]; s[1] = v[1];
+      S.sujo2[u >> 3] |= (uint8_t)(1u << (u & 7u)); S.lsujo2[u >> 6] = 1;
+      S.sujo4[(u >> 1) >> 3] |= (uint8_t)(1u << ((u >> 1) & 7u)); S.lsujo4[u >> 6] = 1;
+    }
+  }
+  if (memcmp(S.sombra_extra, g_smw_extra_font, sizeof(S.sombra_extra)) != 0) {
+    memcpy(S.sombra_extra, g_smw_extra_font, sizeof(S.sombra_extra));
+    S.sujo_extra = true;
+  }
+}
+
+static void converte(void) {
+  const uint8_t *vram = (const uint8_t *)S.sombra;
+  for (unsigned row = 0; row < 64u; row++) {
+    if (!S.lsujo2[row]) continue;
+    for (unsigned t = row * 64u; t < row * 64u + 64u; t++) {
+      if (!(S.sujo2[t >> 3] & (1u << (t & 7u)))) continue;
+      const uint8_t *v = vram + t * 16u;
+      for (unsigned r = 0; r < 8u; r++)
+        *(uint32_t *)&S.m2[row * 8u + r][(t & 63u) * 4u] = g_esp4[v[r * 2u]] | (g_esp4[v[r * 2u + 1u]] << 1);
+    }
+    memset(&S.sujo2[row * 8u], 0, 8);
+    memcpy(imagem(S.c2 / 256u, 8, PSM_T4, 0, row * 8u, 512, 8, 128), S.m2[row * 8u], 2048);
+    S.lsujo2[row] = 0;
+  }
+  for (unsigned row = 0; row < 64u; row++) {
+    if (!S.lsujo4[row]) continue;
+    for (unsigned t = row * 32u; t < row * 32u + 32u; t++) {
+      if (!(S.sujo4[t >> 3] & (1u << (t & 7u)))) continue;
+      const uint8_t *v = vram + t * 32u;
+      for (unsigned r = 0; r < 8u; r++)
+        *(uint32_t *)&S.m4[row * 8u + r][(t & 31u) * 4u] = g_esp4[v[r * 2u]] | (g_esp4[v[r * 2u + 1u]] << 1) |
+            (g_esp4[v[16u + r * 2u]] << 2) | (g_esp4[v[16u + r * 2u + 1u]] << 3);
+    }
+    memset(&S.sujo4[row * 4u], 0, 4);
+    memcpy(imagem(S.c4 / 256u, 4, PSM_T4, 0, row * 8u, 256, 8, 64), S.m4[row * 8u], 1024);
+    S.lsujo4[row] = 0;
+  }
+  if (S.sujo_extra) {  /* fonte extra: 64 peças de 2 bpp, 16 por linha */
+    const uint8_t *v0 = (const uint8_t *)S.sombra_extra;
+    for (unsigned t = 0; t < 64u; t++) {
+      const uint8_t *v = v0 + t * 16u;
+      for (unsigned r = 0; r < 8u; r++)
+        *(uint32_t *)&S.mx[(t >> 4) * 8u + r][(t & 15u) * 4u] = g_esp4[v[r * 2u]] | (g_esp4[v[r * 2u + 1u]] << 1);
+    }
+    memcpy(imagem(S.cx / 256u, 2, PSM_T4, 0, 0, 128, 32, 128), S.mx, sizeof(S.mx));
+    S.sujo_extra = false;
+  }
+}
+
+/* bloco b (0-63) da imagem de CLUTs (64 pontos de largura = 2 páginas de 64x32) */
+static uint32_t *clut_bloco(unsigned b) {
+  unsigned x = g_bloco_x[b & 31u] * 8u, y = (b >> 5) * 32u + g_bloco_y[b & 31u] * 8u;
+  return &S.clutimg[y * 64u + x];
+}
+static void paleta_em(unsigned bloco, const uint32_t *cores, unsigned primeiro, unsigned n) {
+  uint32_t *c = clut_bloco(bloco);
+  for (unsigned e = 0; e < 16u; e++)
+    c[(e >> 3) * 64u + (e & 7u)] = (e && e < n) ? ((cores[primeiro + e] & 0xffffffu) | 0x80000000u) : 0;
+}
+/* As CLUTs das cores da faixa (sobem só quando mudam). */
+static void cluts(const uint32_t *normal, const uint32_t *fundo) {
+  bool muda = !S.clut_ok || memcmp(S.normal, normal, sizeof(S.normal)) != 0 ||
+              (fundo && memcmp(S.fundo, fundo, sizeof(S.fundo)) != 0);
+  if (!muda) return;
+  g_t.cluts++;
+  memcpy(S.normal, normal, sizeof(S.normal));
+  if (fundo) memcpy(S.fundo, fundo, sizeof(S.fundo));
+  S.clut_ok = true;
+  for (unsigned k = 0; k < 8u; k++) {
+    paleta_em(k, S.normal, k * 16u, 16);       /* 4 bpp */
+    paleta_em(8u + k, S.normal, k * 4u, 4);    /* 2 bpp (BG3) */
+    paleta_em(16u + k, S.fundo, k * 16u, 16);  /* mistura do fundo */
+    paleta_em(24u + k, S.fundo, k * 4u, 4);
+  }
+  memcpy(imagem(S.clut / 256u, 1, PSM_CT32, 0, 0, 64, 64, 1024), S.clutimg, sizeof(S.clutimg));
+  ad(R_TEXFLUSH, 0);
+}
+
+/* -------------------------------------------------------------- desenho --- */
+static void estado(void) {
+  ad(R_FRAME_2, (u64x)(S.alvo / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24));
+  ad(R_ZBUF_2, (u64x)(S.z / 8192u) | ((u64x)PSMZ_32 << 24));
+  ad(R_XYOFFSET_2, (u64x)(2048 << 4) | ((u64x)(2048 << 4) << 32));
+  ad(R_TEX1_2, 0);
+  ad(R_CLAMP_2, 0);
+}
+
+static void comeca_quadro(const Ppu *p) {
+  if (S.quadro) return;
+  S.quadro = true;
+  estado();
+  const uint32_t t0 = cpu_ticks();
+  marca_sujos(p);
+  converte();
+  g_t.sujos += cpu_ticks() - t0;
+  ad(R_TEXFLUSH, 0);
+}
+
+static unsigned grupo(const PpuGsTile *t) {
+  unsigned pal = t->bpp == 4 ? (unsigned)t->paleta >> 4 : (unsigned)t->paleta >> 2;
+  unsigned g = (t->extra ? 16u : t->bpp == 4 ? 8u : 0u) + (pal & 7u);
+  return g + (t->tipo == PPU_GS_PALETA_FUNDO ? 24u : 0u);
+}
+
+static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
+                    const uint32_t *normal, const uint32_t *fundo_paleta, const PpuGsTile *tiles, unsigned n) {
+  (void)ctx;
+  if (!S.pronto || y0 > y1 || y1 >= LINHAS) return;
+  comeca_quadro(p);
+  if (!apagada) cluts(normal, fundo_paleta);
+  /* a faixa: recorte, fundo e Z do fundo */
+  ad(R_SCISSOR_2, SCISSOR(0, 255, y0, y1));
+  ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
+  ad(R_PRIM, PRIM_SPRITE(0, 0));
+  ad(R_RGBAQ, (u64x)((apagada ? 0 : fundo) & 0xffffffu) | 0x80000000ull);
+  ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+  ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  if (apagada || !n) return;
+  /* os tiles, agrupados pela paleta (uma TEX0 por grupo) */
+  unsigned cont[48], ini[48];
+  memset(cont, 0, sizeof(cont));
+  if (n > sizeof(S.ordem) / sizeof(S.ordem[0])) n = sizeof(S.ordem) / sizeof(S.ordem[0]);
+  for (unsigned i = 0; i < n; i++) cont[grupo(&tiles[i])]++;
+  for (unsigned g = 0, i = 0; g < 48u; g++) { ini[g] = i; i += cont[g]; }
+  for (unsigned i = 0; i < n; i++) S.ordem[ini[grupo(&tiles[i])]++] = (uint16_t)i;
+  ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
+  ad(R_PRIM, PRIM_SPRITE(1, 0));
+  for (unsigned g = 0, i = 0; g < 48u; g++) {
+    unsigned c = cont[g];
+    if (!c) continue;
+    const unsigned tipo = g / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
+    unsigned tbp, tbw, tw, th, sh, cbp;
+    if (kind == 0) { tbp = S.c2 / 256u; tbw = 8; tw = 9; th = 9; sh = 6; cbp = 8u + pal; }
+    else if (kind == 1) { tbp = S.c4 / 256u; tbw = 4; tw = 8; th = 9; sh = 5; cbp = pal; }
+    else { tbp = S.cx / 256u; tbw = 2; tw = 7; th = 5; sh = 4; cbp = 8u + pal; }
+    if (tipo) cbp += 16u;
+    ad(R_TEX0_2, TEX0(tbp, tbw, PSM_T4, tw, th, S.clut / 256u + cbp, 1));
+    fecha_ad();
+    cabe(c * 2u + 1u);
+    g_pac[g_n++] = TAG(c, 0, 1, 4);
+    g_pac[g_n++] = (u64x)R_UV | ((u64x)R_XYZ2 << 4) | ((u64x)R_UV << 8) | ((u64x)R_XYZ2 << 12);
+    for (unsigned k = 0; k < c; k++, i++) {
+      const PpuGsTile *t = &tiles[S.ordem[i]];
+      const unsigned idx = t->extra ? t->fonte : t->bpp == 4 ? (unsigned)t->fonte >> 4 : (unsigned)t->fonte >> 3;
+      /* o ponto k do sprite pega o texel u0 + k*(u1-u0)/8: começa meio texel para dentro e
+         anda 8 texels. Espelhado anda para trás; o fim ficaria negativo no tile da borda:
+         soma a largura (altura) da textura, que repete. */
+      int u0 = (int)((idx & ((1u << sh) - 1u)) * 8u) << 4, v0 = (int)((idx >> sh) * 8u) << 4, u1, v1;
+      if (t->espelho & 1u) { u0 += (16 << tw) + 120; u1 = u0 - 128; } else { u0 += 8; u1 = u0 + 128; }
+      if (t->espelho & 2u) { v0 += (16 << th) + 120; v1 = v0 - 128; } else { v0 += 8; v1 = v0 + 128; }
+      g_pac[g_n++] = UV(u0, v0); g_pac[g_n++] = XYZ(t->x, t->y, t->z);
+      g_pac[g_n++] = UV(u1, v1); g_pac[g_n++] = XYZ(t->x + 8, t->y + 8, t->z);
+    }
+  }
+}
+
+/* Uma passada só: o objBuffer do motor (x0..x1-1) vira pontos CT32 com o Z no alfa. As
+   colunas sobem em múltiplos de 4 (uma qw); as de fora de x0..x1 ficam zeradas. */
+static void p_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsigned x1,
+                  const uint32_t *cores) {
+  (void)ctx;
+  if (!S.pronto || y >= LINHAS || x0 >= x1 || x1 > 256u) return;
+  const unsigned a0 = x0 & ~3u, a1 = (x1 + 3u) & ~3u;
+  uint32_t *d = S.objpix[y];
+  unsigned ult = 0;
+  bool algum = false;
+  for (unsigned x = a0; x < x0; x++) d[x] = 0;
+  for (unsigned x = x0; x < x1; x++) {
+    const unsigned v = o[x], i = v & 0xffu;
+    if (!i) { d[x] = 0; continue; }
+    const unsigned zz = v >> 8;
+    d[x] = (cores[i] & 0xffffffu) | ((uint32_t)zz << 24);
+    if (zz != ult) { S.z_obj[zz >> 5] |= 1u << (zz & 31u); ult = zz; }
+    algum = true;
+  }
+  if (!algum) return;
+  for (unsigned x = x1; x < a1; x++) d[x] = 0;
+  S.ox0[y] = (uint16_t)a0;
+  S.ox1[y] = (uint16_t)a1;
+  S.tem_obj[y] = 1;
+}
+
+static void p_soft(void *ctx, unsigned y) {
+  (void)ctx;
+  if (y < LINHAS) S.soft[y] = 1;
+}
+
+static void p_fim(void *ctx) {
+  (void)ctx;
+  if (!S.pronto) return;
+  if (!S.quadro) {  /* só linhas de software neste quadro */
+    S.quadro = true;
+    estado();
+  }
+  ad(R_SCISSOR_2, SCISSOR(0, 255, 0, LINHAS - 1));
+  /* OBJ: os trechos de linhas com OBJ sobem como textura CT32 com o Z no alfa (só as
+     colunas usadas, as linhas vazias entre eles com até OBJ_VAO linhas entram zeradas);
+     depois uma passada por Z (alfa igual) em cada trecho, com o teste de Z "maior" */
+  enum { OBJ_VAO = 8, MAX_TRECHOS = LINHAS / 2 };
+  const uint32_t t0 = cpu_ticks();
+  uint8_t ta[MAX_TRECHOS], tb[MAX_TRECHOS];
+  uint16_t tx0[MAX_TRECHOS], tx1[MAX_TRECHOS];
+  unsigned nt = 0;
+  for (unsigned y = 0; y < LINHAS; y++) {
+    if (!S.tem_obj[y]) continue;
+    if (nt && y - tb[nt - 1u] <= OBJ_VAO + 1u) {
+      tb[nt - 1u] = (uint8_t)y;
+      if (S.ox0[y] < tx0[nt - 1u]) tx0[nt - 1u] = S.ox0[y];
+      if (S.ox1[y] > tx1[nt - 1u]) tx1[nt - 1u] = S.ox1[y];
+    } else {
+      ta[nt] = tb[nt] = (uint8_t)y;
+      tx0[nt] = S.ox0[y]; tx1[nt] = S.ox1[y];
+      nt++;
+    }
+  }
+  for (unsigned k = 0; k < nt; k++) {
+    const unsigned u0 = tx0[k], w = tx1[k] - u0, nl = tb[k] - ta[k] + 1u;
+    uint32_t *d = (uint32_t *)imagem(S.obj / 256u, 4, PSM_CT32, u0, ta[k], w, nl, (w * nl) / 4u);
+    for (unsigned y = ta[k]; y <= tb[k]; y++, d += w) {
+      if (!S.tem_obj[y]) { memset(d, 0, w * 4u); continue; }
+      const unsigned a = S.ox0[y] - u0, b = S.ox1[y] - u0;
+      if (a) memset(d, 0, a * 4u);
+      memcpy(d + a, &S.objpix[y][S.ox0[y]], (b - a) * 4u);
+      if (b < w) memset(d + b, 0, (w - b) * 4u);
+      S.tem_obj[y] = 0;
+    }
+  }
+  if (nt) {
+    ad(R_TEXFLUSH, 0);
+    ad(R_TEX0_2, TEX0(S.obj / 256u, 4, PSM_CT32, 8, 8, 0, 0));
+    for (unsigned zz = 1; zz < 256u; zz++) {
+      if (!(S.z_obj[zz >> 5] & (1u << (zz & 31u)))) continue;
+      ad(R_TEST_2, TEST(1, ATST_EQUAL, zz, 1, ZTST_GREATER));
+      ad(R_PRIM, PRIM_SPRITE(1, 0));
+      for (unsigned k = 0; k < nt; k++) {
+        const int x0 = tx0[k], x1 = tx1[k], y0 = ta[k], y1 = tb[k] + 1;
+        ad(R_UV, UV((x0 << 4) + 8, (y0 << 4) + 8));
+        ad(R_XYZ2, XYZ(x0, y0, zz));
+        ad(R_UV, UV((x1 << 4) + 8, (y1 << 4) + 8));
+        ad(R_XYZ2, XYZ(x1, y1, zz));
+      }
+    }
+  }
+  g_t.obj += cpu_ticks() - t0;
+  memset(S.z_obj, 0, sizeof(S.z_obj));
+  /* linhas do desenhador de software (o renderBuffer), por cima de tudo */
+  for (unsigned y = 0; y < LINHAS;) {
+    if (!S.soft[y]) { y++; continue; }
+    unsigned y1 = y;
+    while (y1 + 1u < LINHAS && S.soft[y1 + 1u]) y1++;
+    const unsigned nl = y1 - y + 1u;
+    memcpy(imagem(S.alvo / 256u, 4, PSM_CT32, 0, y, 256, nl, 64u * nl), S.linhas + y * 256u, 1024u * nl);
+    for (unsigned k = y; k <= y1; k++) S.soft[k] = 0;
+    y = y1 + 1u;
+  }
+  ad(R_TEXFLUSH, 0);  /* a apresentação lê esta textura em seguida */
+  fecha_ad();
+  envia_e_devolve();
+  S.quadro = false;
+}
+
+void smw_gs_sobe_ret(const uint32_t *pix, unsigned pitch, unsigned x, unsigned y, unsigned w, unsigned h) {
+  if (!S.pronto || !w || !h || x >= 256u || y >= LINHAS || pitch < 256u) return;
+  if (w > 256u - x) w = 256u - x;
+  if (h > LINHAS - y) h = LINHAS - y;
+  w = (w + 3u) & ~3u;  /* CT32: 4 pontos = 1 qw (quem chama preenche até o múltiplo de 4) */
+  if (x + w > 256u) x = 256u - w;
+  u64x *d = imagem(S.alvo / 256u, 4, PSM_CT32, x, y, w, h, (w * h + 3u) / 4u);
+  for (unsigned r = 0; r < h; r++) memcpy((uint32_t *)d + r * w, pix + (y + r) * pitch + x, w * 4u);
+  ad(R_TEXFLUSH, 0);
+  fecha_ad();
+  envia_e_devolve();
+}
+
+static const PpuGsAlvo g_alvo = {NULL, p_faixa, p_obj, p_soft, p_fim};
+const PpuGsAlvo *smw_gs_alvo(void) { return &g_alvo; }

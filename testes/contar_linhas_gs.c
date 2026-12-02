@@ -146,11 +146,12 @@ void __wrap_ppu_runLine(Ppu *ppu, int line) {
     quadro_aberto = true;
     soft_no_quadro = 0;
   } else {
-    if (regs_a_cada && line == 112 && (conta.quadros - 1) % regs_a_cada == 0)
-      fprintf(stderr, "REGS quadro %lu: modo %02x mosaico %02x TM %02x TS %02x TMW %02x TSW %02x "
-              "janelas %06x cgwsel %02x cgadsub %02x fixa %04x inidisp %02x motivos %03x\n",
-              conta.quadros, ppu->bgmode, ppu->mosaic, ppu->screenEnabled[0], ppu->screenEnabled[1],
+    if (regs_a_cada && (line == 20 || line == 112 || line == 200) && (conta.quadros - 1) % regs_a_cada == 0)
+      fprintf(stderr, "REGS quadro %lu linha %d: modo %02x mosaico %02x TM %02x TS %02x TMW %02x TSW %02x "
+              "janelas %06x j1 %u-%u j2 %u-%u cgwsel %02x cgadsub %02x fixa %04x inidisp %02x motivos %03x\n",
+              conta.quadros, line, ppu->bgmode, ppu->mosaic, ppu->screenEnabled[0], ppu->screenEnabled[1],
               ppu->screenWindowed[0], ppu->screenWindowed[1], (unsigned)ppu->windowsel & 0xffffffu,
+              ppu->window1left, ppu->window1right, ppu->window2left, ppu->window2right,
               ppu->cgwsel, ppu->cgadsub, ppu->fixedColor, ppu->inidisp, motivos(ppu));
     conta.linhas++;
     if (ppu->inidisp & 0x80u) {

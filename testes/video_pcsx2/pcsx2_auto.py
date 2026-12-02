@@ -25,7 +25,7 @@ imagem, para conferir a posição da v0.14.2 (sem ele o PCSX2 centraliza).
 ROTEIRO é uma lista de passos separados por vírgula:
     esperar:SEG    espera SEG segundos
     tecla:NOME     aperta e solta (NOME = cima baixo esquerda direita x
-                   circulo quadrado triangulo start select l2 r2, e gravar
+                   circulo quadrado triangulo start select l1 r1 l2 r2, e gravar
                    com --audio); juntas com "+": tecla:l2+r2+x
     foto:NOME      captura a tela como NOME.png (tecla de captura do PCSX2)
     raiz:NOME      captura a tela inteira do Xvfb (para diagnóstico)
@@ -54,7 +54,7 @@ BIOS = HOME / ".config/PCSX2/bios"
 # Botões do controle -> teclas do Pad1 do PCSX2 do usuário.
 TECLAS = {"cima": "Up", "baixo": "Down", "esquerda": "Left", "direita": "Right",
           "x": "k", "circulo": "l", "quadrado": "j", "triangulo": "i",
-          "start": "Return", "select": "BackSpace", "l2": "1", "r2": "3",
+          "start": "Return", "select": "BackSpace", "l2": "1", "r2": "3", "l1": "q", "r1": "e",
           "foto": "F8", "gravar": "F9"}
 
 

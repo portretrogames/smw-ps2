@@ -164,6 +164,7 @@ void ppu_runLine(Ppu* ppu, int line) {
     ppu->evenFrame = !ppu->evenFrame;
     /* Native OAM uploads happen before this point; skip frames build no list. */
     ppu->spriteListsValid = false;
+    if (ppu->gsLinha) ppu->gsLinha(ppu, 0);  /* desenho pelo GS: começo do quadro */
   } else {  
     // Cache the brightness computation
     if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
@@ -179,6 +180,9 @@ void ppu_runLine(Ppu* ppu, int line) {
     // evaluate sprites
     ClearBackdrop(&ppu->objBuffer,PpuLargo(ppu));
     ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1);
+
+    /* Desenho pelo GS (snes/ppu_gs.c): true = a linha já foi. */
+    if (ppu->gsLinha && ppu->gsLinha(ppu, line)) return;
 
     if (g_new_ppu) {
       PpuDrawWholeLine(ppu, line);
@@ -781,6 +785,19 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
   }
 }
 
+static void PpuPreparePalette(Ppu *ppu);
+static const uint32_t *PpuPrepareBackdropPalette(Ppu *ppu, bool unclipped);
+
+const uint32_t *PpuGsPaleta(Ppu *ppu) {
+  PpuPreparePalette(ppu);
+  return ppu->paletteRgb;
+}
+
+const uint32_t *PpuGsPaletaFundo(Ppu *ppu) {
+  PpuPreparePalette(ppu);
+  return PpuPrepareBackdropPalette(ppu, true);
+}
+
 static void PpuPreparePalette(Ppu *ppu) {
   unsigned brightness = PPU_brightness(ppu);
   if (ppu->paletteValid && ppu->paletteBrightness == brightness) return;
@@ -1029,6 +1046,7 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
   const PpuSpriteLine *list = &ppu->spriteLines[line];
   int spritesFound = 0;
   int tilesFound = 0;
+  int objX0 = 32767, objX1 = -32768;  /* port SMW PS2: colunas tocadas (ppu.h) */
   for(unsigned i = 0; i < list->count; i++) {
     const PpuSprite *s = &ppu->spriteCache[list->sprite[i]];
     uint8_t row = line - s->y;
@@ -1067,6 +1085,8 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
         int px_left = IntMax(-(col+x+ppu->extraLeftCur),0);
         int px_right = IntMin(256+ppu->extraRightCur-(col+x),8);
         PpuZbufType *dst = ppu->objBuffer.data + col + x + px_left + kPpuExtraLeftRight;
+        if (col + x + px_left < objX0) objX0 = col + x + px_left;
+        if (col + x + px_right > objX1) objX1 = col + x + px_right;
 
         for (int px = px_left; px < px_right; px++, dst++) {
           int pixel = packed_pixels >> (px * 4) & 15;
@@ -1079,6 +1099,8 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
     }
     if(tilesFound > 34 && !PpuLargo(ppu)) break;
   }
+  ppu->objX0 = (int16_t)objX0;
+  ppu->objX1 = (int16_t)objX1;
   return tilesFound != 0;
 }
 
@@ -1346,6 +1368,7 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
         if (ppu->cgram[ppu->cgramPointer] != color) {
           ppu->cgram[ppu->cgramPointer] = color;
           ppu->paletteValid=false;
+          ppu->cgramVersao++;
         }
         ppu->cgramPointer++;
       }

@@ -8,6 +8,7 @@
 #include "src/variables.h"
 #include "src/ptbr.h"
 #include "src/largo.h"
+#include "src/snes/ppu_gs.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,6 +25,15 @@ void SmwDrawPpuFrame(bool draw_pixels);
 void SmwDrawPpuFrameSemHud(void);
 
 static uint32_t *game_pixels;
+/* 12/2026: desenho pelo GS (snes/ppu_gs.c); NULL = desenhador de software. Volta a cada
+   motor refeito (restart_engine). */
+static const PpuGsAlvo *gs_alvo;
+
+void smw_gs_liga(const PpuGsAlvo *alvo) {
+  gs_alvo = alvo;
+  if (alvo) PpuGsLiga(g_snes->ppu, alvo, false);
+  else PpuGsDesliga(g_snes->ppu);
+}
 
 /* Logic, audio generation and rendering run on the same EE thread. */
 void RtlApuLock(void) {}
@@ -97,6 +107,7 @@ static void restart_engine(void) {
   g_spc_player->initialize(g_spc_player);
   RtlReiniciaEstado();
   PpuBeginDrawing(g_snes->ppu, (uint8_t *)game_pixels, SMW_WIDTH * 4, 0);
+  if (gs_alvo) PpuGsLiga(g_snes->ppu, gs_alvo, false);
 }
 
 /* v0.16: os efeitos do jogo nos menus (smw_som_menus_*, mais abaixo). */
@@ -171,6 +182,7 @@ bool smw_capture_scene(unsigned room, uint32_t *dest, SmwArteMenu *arte) {
   const bool ok = in_level >= 0;
   if (ok) {
     PpuBeginDrawing(g_snes->ppu, (uint8_t *)dest, SMW_WIDTH * 4, 0);
+    PpuGsDesliga(g_snes->ppu);  /* a foto e do desenhador de software (o motor e refeito depois) */
     SmwDrawPpuFrameSemHud();
     if (arte) tira_arte(arte);
   }
@@ -282,6 +294,7 @@ void smw_frame(uint16_t p1, uint16_t p2, unsigned pads, int16_t *stereo, int sam
   g_snes->ppu->largoCena = g_largo;
   LargoColunas(&g_snes->ppu->extraLeftCur, &g_snes->ppu->extraRightCur);
   SmwDrawPpuFrame(draw_pixels);
+  if (draw_pixels && g_snes->ppu->gsLinha) PpuGsFimQuadro(g_snes->ppu);  /* desenho pelo GS */
   if (samples < 1 || samples > SMW_MAX_SAMPLES) samples = SMW_SAMPLES;
   RtlRenderAudio(stereo, samples, 2);
 }

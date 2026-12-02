@@ -37,7 +37,7 @@ void dma_free(Dma* dma) {
   free(dma);
 }
 
-void dma_reset(Dma* dma) {
+void snes_dma_reset(Dma* dma) {
   for(int i = 0; i < 8; i++) {
     dma->channel[i].bAdr = 0xff;
     dma->channel[i].aAdr = 0xffff;

@@ -1,5 +1,6 @@
 #include "files.h"
 #include "formato.h"
+#include "gs_ps2.h"
 #include "intro.h"
 #include "registro.h"
 #include "ritmo.h"
@@ -62,6 +63,13 @@ enum { EE_HZ = 294912000, EE_TICKS_PER_TENTH_MS = EE_HZ / 10000 };
 static SmwOptions opcoes;  /* what is saved in SMW.OPT */
 /* Image columns and row length in pixels: 256/256 (4:3) or 342/384 (16:9). */
 static unsigned screen_w = SMW_WIDTH, screen_pitch = SMW_WIDTH;
+/* 12/2026: desenho pelo GS (gs_ps2.c, snes/ppu_gs.c), em teste: L2+R2+L1 liga e desliga
+   (gs_quer, começa desligado). gs_ok: a VRAM do GS foi reservada neste modo de vídeo;
+   gs_desenho: ligado agora (só no 4:3; no 16:9 o desenhador de software segue). */
+static bool gs_quer, gs_ok, gs_desenho;
+static void gs_aplica(void);
+/* L2+R2+SELECT pediu a lista de trapaças (o laço principal abre depois do passo). */
+static bool abre_trapacas;
 
 /* L2+R2 + Triangle: performance meter. Every 60 game frames it shows how
    many were drawn (TELA), the average EE time of a drawn frame (DESENHO:
@@ -323,6 +331,7 @@ static void video_abre(int modo, bool compat) {
     dma_ready = true;
   }
   if (gs) {
+    smw_gs_devolve();  /* o envio do desenho pelo GS termina antes */
     gsKit_vram_clear(gs);
     gsKit_deinit_global(gs);
   }
@@ -372,6 +381,10 @@ static void video_abre(int modo, bool compat) {
                                      GSKIT_ALLOC_USERBUFFER);
   if (texture.Vram == GSKIT_ALLOC_ERROR || quadro_tex.Vram == GSKIT_ALLOC_ERROR)
     stop_with("Sem memoria de video para a textura.");
+  /* desenho pelo GS: Z, caches e CLUTs depois das texturas (a VRAM foi zerada) */
+  gs_ok = smw_gs_prepara(gs, texture.Vram, pixels);
+  smw_log("Desenho pelo GS: %s", gs_ok ? "VRAM reservada" : "sem VRAM ou textura fora de uma pagina (fica no EE)");
+  gs_aplica();  /* sem VRAM, desliga um desenho pelo GS que estava ligado (revisão 1) */
   video.modo = modo;
   video.p480 = modo == SMW_VIDEO_480P;
   video.compat = compat;
@@ -438,8 +451,17 @@ static void draw_text_scaled(unsigned x, unsigned y, const char *msg, uint32_t b
   if (!s || x >= screen_w || y + 7 * s > SMW_HEIGHT) return;
   unsigned width = text_width(msg, s);
   if (x + width > screen_w) width = screen_w - x;
+  /* Desenho pelo GS: a caixa vai inteira para o GS, numa largura múltipla de 4 (CT32);
+     perto da borda direita ela começa antes, para todas as colunas que sobem serem
+     pintadas aqui (revisão 1). */
+  unsigned caixa = width;
+  if (gs_desenho) {
+    caixa = (width + 3u) & ~3u;
+    if (caixa > screen_w) caixa = screen_w & ~3u;
+    if (x + caixa > screen_w) x = screen_w - caixa;
+  }
   for (unsigned row = 0; row < 7 * s; ++row)
-    for (unsigned col = 0; col < width; ++col)
+    for (unsigned col = 0; col < caixa; ++col)
       pixels[(y + row) * screen_pitch + x + col] = bg;
   for (unsigned i = 0; msg[i] && x + (1 + i*4 + 3) * s <= screen_w; ++i) {
     const char *at = msg[i] == ' ' ? NULL : strchr(letters, msg[i]);
@@ -453,32 +475,30 @@ static void draw_text_scaled(unsigned x, unsigned y, const char *msg, uint32_t b
           for (unsigned dx = 0; dx < s; ++dx) dot[dy * screen_pitch + dx] = 0x00ffffff;
       }
   }
+  if (gs_desenho) smw_gs_sobe_ret(pixels, screen_pitch, x, y, caixa, 7 * s);
 }
 
 static void draw_text(unsigned x, unsigned y, const char *msg, uint32_t bg) {
   draw_text_scaled(x, y, msg, bg, 1);
 }
 
-/* Notices for 5 s at double size under the status bar (EE ticks; 5 s fits
-   before the counter wraps): "16:9 SO NO 480P" (v0.14.1) and the position
-   on the TV ("POSICAO +2, -4" or "POSICAO CENTRO", v0.14.2). The "TELA 4:3"
-   / "TELA 16:9" of the v0.13.7 (at the start and after L2+R2+X) was removed
-   in v0.15 at the user's request. */
-static const uint32_t ASPECT_NOTICE_TICKS = 5u * EE_HZ;
-static bool aspect_notice;
-static uint32_t aspect_notice_start;
+/* Notices for 5 s at double size under the status bar: "16:9 SO NO 480P"
+   (v0.14.1) and the position on the TV ("POSICAO +2, -4" or "POSICAO
+   CENTRO", v0.14.2). The "TELA 4:3" / "TELA 16:9" of the v0.13.7 (at the
+   start and after L2+R2+X) was removed in v0.15 at the user's request.
+   12/2026 (catálogo N25): counted in images (150 = 5 s at the 30 a second of
+   the v0.15), not in EE ticks: the Count wraps every 14.5 s and a notice
+   left by a pause (cheats list) came back after it. */
+enum { ASPECT_NOTICE_IMAGES = 150 };
+static unsigned aspect_notice;  /* images still to show it */
 static char aspect_notice_text[24];
 static void show_video_notice(const char *text) {
   snprintf(aspect_notice_text, sizeof(aspect_notice_text), "%s", text);
-  aspect_notice = true;
-  aspect_notice_start = cpu_ticks();
+  aspect_notice = ASPECT_NOTICE_IMAGES;
 }
 static void draw_aspect_notice(void) {
   if (!aspect_notice) return;
-  if (cpu_ticks() - aspect_notice_start > ASPECT_NOTICE_TICKS) {
-    aspect_notice = false;
-    return;
-  }
+  --aspect_notice;
   const char *text = aspect_notice_text;
   draw_text_scaled((screen_w - text_width(text, 2)) / 2, 44, text, 0x00402000, 2);
 }
@@ -499,6 +519,7 @@ static void draw_notice(void) {
    spent before the wait (text, cache, GS work). */
 static uint32_t present(void) {
   const uint32_t start = cpu_ticks();
+  if (gs_desenho) smw_gs_devolve();  /* o quadro do GS foi; os avisos sobem por cima dele */
   if (smw_save_error) {
     char msg[64];
     snprintf(msg, sizeof(msg), "ERRO AO SALVAR %s", smw_save_error_text());
@@ -507,11 +528,23 @@ static uint32_t present(void) {
   draw_notice();
   draw_aspect_notice();
   if (perf.on && perf.text[0]) draw_text(8, SMW_HEIGHT - 26, perf.text, 0x00402000);
+  bool pelo_gs = gs_desenho;
+  if (pelo_gs) {
+    smw_gs_devolve();
+    if (!smw_gs_pronto()) {  /* o GIF não respondeu: volta ao desenhador do EE */
+      smw_log("Desenho pelo GS: o GIF nao respondeu; volta ao EE");
+      gs_quer = false;
+      gs_desenho = false;
+      smw_gs_liga(NULL);
+      pelo_gs = false;  /* este quadro: o que o EE tem (as linhas do GS ficam velhas) */
+    }
+  }
   SyncDCache(pixels, pixels + screen_pitch * SMW_HEIGHT);
   gs->PrimAlphaEnable = GS_SETTING_OFF;
   gsKit_clear(gs, GS_SETREG_RGBAQ(0, 0, 0, 0, 0));
-  gsKit_texture_send_inline(gs, texture.Mem, texture.Width, texture.Height,
-                            texture.Vram, texture.PSM, texture.TBW, GS_CLUT_NONE);
+  if (!pelo_gs)  /* pelo GS a imagem já está na textura */
+    gsKit_texture_send_inline(gs, texture.Mem, texture.Width, texture.Height,
+                              texture.Vram, texture.PSM, texture.TBW, GS_CLUT_NONE);
   /* 480p: 224 SNES lines -> 448 TV lines, centred in the 480 visible. */
   float top = video.p480 ? 16.0f : 0.0f;
   float height = video.p480 ? 2.0f * SMW_HEIGHT : (float)gs->Height;
@@ -551,6 +584,66 @@ static int samples_for_next_frame(void) {
 }
 
 /* 4:3 (256 columns) or 16:9 (342 columns, for a TV set to wide mode). */
+/* Relógio da medida do desenho pelo GS (snes/ppu_gs.c). */
+static uint32_t relogio_ee(void) { return cpu_ticks(); }
+
+/* Com o medidor ligado e o desenho pelo GS: as partes dele, por quadro desenhado, em
+   décimos de ms (linhas: o gancho de cada linha, com as faixas fechadas no meio do quadro;
+   faixas: todas, com a lista de tiles e o pacote; sujos: VRAM comparada e tiles
+   convertidos; fim: o fim do quadro, com a última faixa e os OBJ). As bases recomeçam a
+   cada sessão (medidor ligado, GS ligado: o PpuGsLiga zera as contas) e a cada contador
+   que voltou para trás (motor refeito); contas em 64 bits (revisão 1). */
+static struct { unsigned long q, gs, soft, tiles, obj; } gs_base;
+static void gs_medidor_recomeca(void) {
+  const PpuGsInfo *i = PpuGsInfoLe();
+  gs_base.q = i->quadros, gs_base.gs = i->linhas_gs, gs_base.soft = i->linhas_soft;
+  gs_base.tiles = i->tiles, gs_base.obj = i->linhas_obj;
+  PpuGsZeraTempos();
+  SmwGsTempos t;
+  smw_gs_tempos(&t);
+}
+static void gs_medidor_log(void) {
+  const PpuGsInfo *i = PpuGsInfoLe();
+  if (i->quadros < gs_base.q || i->linhas_gs < gs_base.gs || i->linhas_soft < gs_base.soft ||
+      i->tiles < gs_base.tiles || i->linhas_obj < gs_base.obj) {
+    gs_medidor_recomeca();
+    return;
+  }
+  const unsigned long q = i->quadros - gs_base.q;
+  SmwGsTempos t;
+  smw_gs_tempos(&t);
+  if (q) {
+    const uint64_t d = (uint64_t)q * EE_TICKS_PER_TENTH_MS;
+#define GS_MS(v) (unsigned)((uint64_t)(v) / d) / 10, (unsigned)((uint64_t)(v) / d) % 10
+    smw_log("Medidor GS: linhas %u.%u (faixas %u.%u: tiles %u.%u, sujos %u.%u; OBJ %u.%u) fim %u.%u "
+            "(OBJ %u.%u) espera %u.%u MS; por quadro %lu linhas GS, %lu soft, %lu tiles, %lu com OBJ; "
+            "CLUT %lu vezes",
+            GS_MS(i->t_linhas), GS_MS(i->t_faixas), GS_MS(i->t_tiles), GS_MS(t.sujos), GS_MS(i->t_obj),
+            GS_MS(i->t_fim), GS_MS(t.obj), GS_MS(t.espera), (i->linhas_gs - gs_base.gs) / q,
+            (i->linhas_soft - gs_base.soft) / q, (i->tiles - gs_base.tiles) / q,
+            (i->linhas_obj - gs_base.obj) / q, (unsigned long)t.cluts);
+#undef GS_MS
+  }
+  gs_medidor_recomeca();
+}
+
+/* Liga ou desliga o desenho pelo GS conforme o pedido (L2+R2+L1), a VRAM e a tela. */
+static void gs_aplica(void) {
+  /* com a lista de trapaças pedida, o quadro até ela abrir sai pelo software (o fundo
+     dela é o quadro do EE); o laço religa depois de fechar (revisão 2) */
+  const bool liga = gs_quer && gs_ok && !video.wide && !abre_trapacas && smw_gs_pronto();
+  if (liga == gs_desenho) return;
+  smw_gs_devolve();
+  PpuGsRelogio = relogio_ee;
+  smw_gs_liga(liga ? smw_gs_alvo() : NULL);
+  if (liga) {
+    smw_gs_tudo_sujo();
+    gs_medidor_recomeca();
+  }
+  gs_desenho = liga;
+  smw_log("Desenho: %s", liga ? "pelo GS" : "no EE (software)");
+}
+
 static void set_aspect(bool wide) {
   video.wide = wide;
   screen_w = wide ? SMW_WIDE_WIDTH : SMW_WIDTH;
@@ -559,6 +652,7 @@ static void set_aspect(bool wide) {
   smw_set_widescreen(wide, pixels, screen_pitch);
   texture.Width = screen_pitch;
   texture.TBW = screen_pitch / 64;
+  gs_aplica();  /* o desenho pelo GS só no 4:3 */
 }
 
 /* Setas da posicao (AJUSTES e L2+R2): movem a imagem SMW_POSICAO_PASSO por
@@ -582,7 +676,7 @@ static void passo_posicao(unsigned apertou, int *x, int *y) {
    v0.14.1 is gone). While L2+R2 are held the pad sends nothing to the game.
    Square and Circle (scanlines and smoothing until v0.13.6) do nothing now.
    The log is written by the main loop, after its timed part. */
-static bool log_after_loop, abre_trapacas;
+static bool log_after_loop;
 static uint16_t video_hotkeys(uint16_t game, uint16_t raw, uint16_t *previous) {
   uint16_t pressed = raw & ~*previous;
   *previous = raw;
@@ -591,10 +685,30 @@ static uint16_t video_hotkeys(uint16_t game, uint16_t raw, uint16_t *previous) {
     perf.on = !perf.on, perf.text[0] = 0;
     perf.steps = perf.drawn = 0;  /* starts a new window */
     perf.draw_ticks = perf.send_ticks = perf.logic_ticks = 0;
+    if (perf.on) gs_medidor_recomeca();
     smw_log("L2+R2+TRIANGULO: medidor %s", perf.on ? "ligado" : "desligado");
     if (!perf.on) log_after_loop = true;
   }
-  if (pressed & PAD_SELECT) abre_trapacas = true;  /* cheats, by the main loop */
+  if (pressed & PAD_SELECT) {  /* cheats, by the main loop */
+    abre_trapacas = true;
+    /* O fundo da lista é o quadro do EE: com o desenho pelo GS, os quadros até a lista
+       abrir (este passo, que ainda não rodou o smw_frame) saem pelo software; depois da
+       lista, o gs_aplica religa (revisões 1 e 2: sem um passo a mais do jogo). */
+    gs_aplica();
+  }
+  if (pressed & PAD_L1) {  /* 12/2026, em teste: desenho pelo GS ou no EE */
+    gs_quer = !gs_quer;
+    gs_aplica();
+    /* pedido e não ligado: o motivo (revisão 2) */
+    const char *aviso = "DESENHO NO EE", *motivo = "";
+    if (gs_desenho) aviso = "DESENHO PELO GS";
+    else if (gs_quer && !gs_ok) aviso = "GS SEM VRAM", motivo = " (sem VRAM)";
+    else if (gs_quer && !smw_gs_pronto()) aviso = "GS PAROU", motivo = " (o GIF nao respondeu antes)";
+    else if (gs_quer && video.wide) aviso = "GS SO NO 4:3", motivo = " (so no 4:3)";
+    else if (gs_quer) aviso = "GS DEPOIS DAS TRAPACAS", motivo = " (depois da lista de trapacas)";
+    show_video_notice(aviso);
+    smw_log("L2+R2+L1: desenho pelo GS %s%s", gs_quer ? "pedido" : "desligado", motivo);
+  }
   if ((pressed & PAD_CROSS) && !smw_16_9_vale(video.modo)) {
     show_video_notice("16:9 SO NO 480P");
     smw_log("L2+R2+X: 16:9 so no 480p (video %s)", nome_video(video.modo));
@@ -1103,7 +1217,10 @@ int main(int argc, char **argv) {
        flip), can measure less than the 2 frames the flips are apart. */
     if (fields < 2) fields = 2;
     last = now;
-    if (perf_loop((unsigned)pending, logic, draw, send)) smw_log("Medidor: %s", perf.text);
+    if (perf_loop((unsigned)pending, logic, draw, send)) {
+      smw_log("Medidor: %s", perf.text);
+      if (gs_desenho) gs_medidor_log();
+    }
     pending = ritmo_proxima(&ritmo, fields, pending + 1);
     if (log_after_loop) {
       /* Meter turned off: the write stops the game for a moment; like a
@@ -1115,6 +1232,7 @@ int main(int argc, char **argv) {
     if (abre_trapacas) {  /* the game waits while the cheats are open */
       abre_trapacas = false;
       trapacas_no_jogo(opcoes.idioma);
+      gs_aplica();  /* desenho pelo GS de volta, se pedido (o atalho o tirou) */
       last = cpu_ticks();
     }
   }

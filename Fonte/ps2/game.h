@@ -58,6 +58,10 @@ void smw_som_menus_desliga(void);
    pretas dos lados. */
 enum { SMW_WIDE_WIDTH = 342, SMW_MAX_PITCH = 384 };
 void smw_set_widescreen(bool on, uint32_t *pixels, unsigned pitch);
+/* 12/2026: desenho pelo GS (snes/ppu_gs.h); NULL volta ao desenhador de software. Só no
+   4:3 (quem chama desliga no 16:9). */
+struct PpuGsAlvo;
+void smw_gs_liga(const struct PpuGsAlvo *alvo);
 void smw_frame(uint16_t p1, uint16_t p2, unsigned pads, int16_t *stereo, int samples,
                bool draw_pixels);
 void smw_load_progress(uint8_t *save);

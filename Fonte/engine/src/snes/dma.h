@@ -45,7 +45,9 @@ struct Dma {
 
 Dma* dma_init(Snes* snes);
 void dma_free(Dma* dma);
-void dma_reset(Dma* dma);
+/* snes_dma_reset (12/2026): era dma_reset, o mesmo nome de uma funcao da libdma do
+   ps2sdk, que o desenho pelo GS (ps2/gs_ps2.c) usa. */
+void snes_dma_reset(Dma* dma);
 uint8_t dma_read(Dma* dma, uint16_t adr); // 43x0-43xf
 void dma_write(Dma* dma, uint16_t adr, uint8_t val); // 43x0-43xf
 void dma_doDma(Dma* dma);

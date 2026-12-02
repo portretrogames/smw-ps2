@@ -209,8 +209,25 @@ struct Ppu {
   uint8_t layer3MathControl;
   bool wideMapIris;
 
-
+  /* Port SMW PS2 (12/2026): desenho pelo GS (snes/ppu_gs.c). Chamado em cada
+     ppu_runLine, depois dos sprites da linha: na linha 0 avisa o começo do
+     quadro; nas outras, true = a linha foi pelo GS e o desenhador de software
+     não roda. NULL = desligado (como sempre foi). */
+  bool (*gsLinha)(struct Ppu *, int);
+  /* Sobe a cada mudança na CGRAM ($2122 e RtlUpdatePalette). */
+  uint32_t cgramVersao;
+  /* Colunas que os OBJ da linha podem ter tocado no objBuffer (ppu_evaluateSprites):
+     objX0..objX1-1, contadas da coluna 0 da tela nativa (as extras do 16:9 ficam fora
+     de 0-255). Valem quando lineHasSprites. */
+  int16_t objX0, objX1;
 };
+
+/* Para o desenho pelo GS (snes/ppu_gs.c): as cores prontas (com o brilho),
+   como o desenhador de software usa. */
+const uint32_t *PpuGsPaleta(Ppu *ppu);
+/* Mistura do fundo com a tela secundária (o atalho do PpuDrawWholeLine para
+   $2131 = 0x20): índice i = fundo + cor i; o 0 = fundo + cor fixa. */
+const uint32_t *PpuGsPaletaFundo(Ppu *ppu);
 
 /* Port SMW PS2: textura CT32 do GS, R no byte baixo (como a PPU anterior). */
 static inline uint32_t PpuPackRgb(uint32_t r, uint32_t g, uint32_t b) {

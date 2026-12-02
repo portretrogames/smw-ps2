@@ -75,7 +75,7 @@ void snes_reset(Snes* snes, bool hard) {
   cart_reset(snes->cart); // reset cart first, because resetting cpu will read from it (reset vector)
   cpu_reset(snes->cpu);
   apu_reset(snes->apu);
-  dma_reset(snes->dma);
+  snes_dma_reset(snes->dma);
   ppu_reset(snes->my_ppu);
   ppu_reset(snes->snes_ppu);
   input_reset(snes->input1);

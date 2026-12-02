@@ -77,6 +77,10 @@ int main(int argc, char **argv) {
     ow_players_map[0] = sala >> 8;
     misc_subscreen_exit_entrance_number_lo[0] = sala & 0xff;
     misc_game_mode = 0x11;
+    /* Como no jogo (catalogo A12): o apagar do mapa deixa o mosaico em 0xF0 e o acender da
+       sala desce ate 0x00. A copia da RAM e de dentro de uma fase (0x00): sem isto a sala
+       inteira ficava com mosaico 2 nas camadas 1 e 2. */
+    mirror_mosaic_size_and_bgenable = 0xF0;
     uint8 status[12] = {0}, origem[12];
     int16 relx[12] = {0};
     uint32_t aleatorio = 0x19b35a2du ^ (sala * 1013u);

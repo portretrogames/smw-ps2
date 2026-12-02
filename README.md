@@ -114,6 +114,7 @@ A lista `APPS/SMW/TRAPACAS.TXT` (ao lado do ELF) também entra na ISO; sem ela, 
 | L2 + R2 + setas | Mover a imagem na TV para centralizar (2 pixels do SNES a cada toque, até 16 para cada lado) |
 | L2 + R2 + SELECT | Lista de trapaças (o jogo fica parado; ○ ou SELECT volta) |
 | L2 + R2 + △ | Medidor de desempenho (quadros desenhados por segundo e tempos de desenho, envio ao GS e lógica) |
+| L2 + R2 + L1 | Em teste: desenho pelo GS (o GS desenha as linhas que consegue desenhar igual ao EE; as outras continuam no EE). Só no 4:3; começa desligado e não fica gravado |
 
 ## Repetir o teste de regressão
 
@@ -273,6 +274,14 @@ mosaico, janelas, mistura de cor...). As regras estão no começo do `testes/con
 
 ```sh
 python3 testes/contar_linhas_gs.py "/caminho/Super Mario World (USA).zip" --relatorio /tmp/contagem.json
+```
+
+Desenho pelo GS (em teste, L2 + R2 + L1 no jogo): o `testes/gs_modelo.py` faz no PC o que o GS faria, com as mesmas
+faixas, tiles e OBJ, e compara ponto a ponto com o desenhador de software nas 235 salas (`--sanitizar` com ASan/UBSan,
+`--quadros 300` para ir mais rápido):
+
+```sh
+python3 testes/gs_modelo.py "/caminho/Super Mario World (USA).zip"
 ```
 
 Teste no PS2 de verdade pela rede (bancada do autor: PS2LINK no Memory Card, placa de captura e a `ps2ctl`, que aperta

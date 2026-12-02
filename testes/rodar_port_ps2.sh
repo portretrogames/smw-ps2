@@ -43,13 +43,12 @@ for prog in ps2ctl ps2run ps2tela ffmpeg flock pgrep stdbuf readlink; do
 done
 
 # --- Bancada livre? ---------------------------------------------------------------
-# A trava e a dos testes que a pegam (este; outra rodada deste script espera nela); o
-# ps2client e os scripts que nao pegam a trava (o do Rock n' Roll Racing, 12/2026) se
-# conferem pelo processo.
+# A trava e a dos testes que a pegam (este e, desde 01/12/2026, o rodar_port_ps2.sh e o
+# medir_ps2.sh do Rock n' Roll Racing); o ps2client e os ajudantes avulsos, que nao pegam
+# a trava, se conferem pelo processo.
 exec 9>/tmp/ps2_bancada.lock
 flock -w "$ESPERA" 9 || { echo "bancada ocupada (trava /tmp/ps2_bancada.lock) por mais de ${ESPERA} s"; exit 1; }
-# Este script e quem o chamou (sh -c, timeout...) tem "rodar_port_ps2.sh" na linha de
-# comando: ficam fora da conta.
+# Este script e quem o chamou (sh -c, timeout...) ficam fora da conta.
 NOSSOS=" "
 p=$$
 while [ "$p" -gt 1 ] 2>/dev/null; do
@@ -58,27 +57,22 @@ while [ "$p" -gt 1 ] 2>/dev/null; do
 done
 LISTA="$(mktemp /tmp/smw_bancada_ps.XXXXXX)"
 trap 'rm -f "$LISTA"' EXIT
-NOSSO_SCRIPT="$(readlink -f "$0")"
 # So conta o script rodando (bash/sh com ele no lugar do programa), nao quem so cita o
-# nome (um editor, um sha256sum, o "sh -c" de quem chamou). Outra rodada deste mesmo
-# script fica de fora (ela espera na trava): contar com ela travava as duas rodadas, uma
-# esperando a outra (revisao de 12/2026). O abrir_ps2link_mc0.sh avulso conta.
+# nome (um editor, um sha256sum, o "sh -c" de quem chamou). Os scripts que pegam a trava
+# ficam de fora (esperam nela): este, o rodar_port_ps2.sh e o medir_ps2.sh do RnRR (desde o
+# 6739ec2). Contar com eles travava as duas rodadas, uma esperando a outra (revisoes de
+# 12/2026). Os ajudantes avulsos (abrir_ps2link_mc0.sh, volta_ps2link.sh) contam.
 ocupada() {
   # Sem $(...) aqui: um subshell teria a mesma linha de comando deste script.
   pgrep -x ps2client > "$LISTA" && return 0
-  pgrep -f 'abrir_ps2link[_]mc0|volta_ps2link|rodar_port_ps2[.]sh' > "$LISTA" || return 1
+  pgrep -f 'abrir_ps2link[_]mc0|volta_ps2link' > "$LISTA" || return 1
   local outro args
   while read -r outro; do
     [[ "$NOSSOS" == *" $outro "* ]] && continue
     mapfile -d '' -t args < "/proc/$outro/cmdline" 2>/dev/null || continue
     [ "${#args[@]}" -ge 2 ] || continue   # zumbi ou cmdline vazia
     [[ "${args[0]##*/}" == bash || "${args[0]##*/}" == sh ]] || continue
-    [[ "${args[1]:-}" == */rodar_port_ps2.sh || "${args[1]:-}" == rodar_port_ps2.sh ||
-       "${args[1]:-}" == *abrir_ps2link_mc0.sh || "${args[1]:-}" == *volta_ps2link.sh ]] || continue
-    local script="${args[1]}"
-    [[ "$script" == /* ]] || script="/proc/$outro/cwd/$script"
-    script="$(readlink -f "$script" 2>/dev/null || echo "$script")"
-    [[ "$script" == "$NOSSO_SCRIPT" ]] && continue
+    [[ "${args[1]:-}" == *abrir_ps2link_mc0.sh || "${args[1]:-}" == *volta_ps2link.sh ]] || continue
     return 0
   done < "$LISTA"
   return 1
