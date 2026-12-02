@@ -267,6 +267,18 @@ ASAN_OPTIONS=detect_leaks=0 /tmp/smw-palavras /caminho/da/pasta/com/o/jogo/
 
 O ícone é gerado por `python3 Fonte/gerar_icone.py`, que reescreve `Fonte/ps2/smw_icon.h`.
 
+Contagem para um futuro desenho pelo GS (só mede, não muda nada): carrega as 235 salas e conta, linha por linha, o que um
+desenho por tiles no GS, como o do port do Rock n' Roll Racing, teria de deixar para o desenhador de software (modo 7,
+mosaico, janelas, mistura de cor...). As regras estão no começo do `testes/contar_linhas_gs.c`:
+
+```sh
+python3 testes/contar_linhas_gs.py "/caminho/Super Mario World (USA).zip" --relatorio /tmp/contagem.json
+```
+
+Teste no PS2 de verdade pela rede (bancada do autor: PS2LINK no Memory Card, placa de captura e a `ps2ctl`, que aperta
+os botões; nada disso vem no pacote): `bash testes/rodar_port_ps2.sh [segundos] [rótulo]`. Aberto por `host:`, o jogo
+não reinicia o IOP, para não derrubar a ligação com o PC.
+
 ## Montar os pacotes de uma versão
 
 Com a pasta do projeto organizada (`Codigo`, `ROM`, `ELF OU ISO TESTE`, `Github`), o ELF da versão compilado em

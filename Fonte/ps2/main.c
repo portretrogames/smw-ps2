@@ -120,11 +120,19 @@ static void som_mudo(void) {
   if (sound) audsrv_stop_audio();
 }
 
-static void start_drivers(bool from_disc) {
+static void start_drivers(bool from_disc, bool from_host) {
   SifInitRpc(0);
-  while (!SifIopReset("", 0)) {}
-  while (!SifIopSync()) {}
-  SifInitRpc(0);
+  /* Bancada (12/2026): aberto pela rede (host:, o PS2LINK da bancada ou o HostFS do
+     PCSX2; so em teste) o IOP nao e reiniciado: o reinicio derrubaria o host:
+     de onde vem o jogo (como no port do Rock n' Roll Racing, catalogo D13 dele).
+     Pelo OPL (mass: ou a ISO) continua como sempre. */
+  if (from_host) {
+    smw_log("IOP: sem reinicio (aberto por host:)");
+  } else {
+    while (!SifIopReset("", 0)) {}
+    while (!SifIopSync()) {}
+    SifInitRpc(0);
+  }
   sbv_patch_enable_lmb();
   sbv_patch_disable_prefix_check();
   /* From a disc image (OPL ISO mode) the USB drive is in use by OPL's own
@@ -933,7 +941,7 @@ int main(int argc, char **argv) {
           from_disc ? "aberto pela ISO" : "aberto como aplicativo");
   video_abre(VIDEO_AJUSTES, false);
   carregando(from_disc ? "Controles e Memory Card..." : "Pendrive, controles e Memory Card...", 1);
-  start_drivers(from_disc);
+  start_drivers(from_disc, strncmp(folder, "host", 4) == 0);
   log_console();
   carregando("Procurando o jogo...", 2);
   uint8_t *rom = NULL;

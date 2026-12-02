@@ -18,6 +18,10 @@
 static char usb_dir[256];
 /* A pasta do pendrive simulado faz o papel do "mass:" (bdmfs_fatfs). */
 #define SMW_TESTE_FATFS(path) (strncmp((path), usb_dir, strlen(usb_dir)) == 0)
+/* Com usb_host_errno (1 ou 5), a mesma pasta faz o papel do "host:" (v0.18): arquivo
+   que nao existe da esse errno, como o PS2LINK (1) e o HostFS do PCSX2 (5). */
+static int usb_host_errno;
+#define SMW_TESTE_HOST(path) (usb_host_errno && strncmp((path), usb_dir, strlen(usb_dir)) == 0)
 #include "../Fonte/ps2/files.c"
 #include "mc_mock.h"
 
@@ -44,6 +48,7 @@ FILE *__wrap_fopen(const char *path, const char *mode) {
   }
   FILE *f = __real_fopen(path, mode);
   if (!f && usb && usb_fatfs && errno == ENOENT) errno = strchr(path + strlen(usb_dir), '/') ? 5 : 4;
+  if (!f && usb && usb_host_errno && errno == ENOENT) errno = usb_host_errno;
   return f;
 }
 static void usb_put(const char *name, const void *data, size_t size) {
@@ -107,6 +112,7 @@ static void fresh(void) {
   usb_clear();
   usb_denied = 0;
   usb_fatfs = 0;
+  usb_host_errno = 0;
 }
 
 static int checks;
@@ -446,6 +452,11 @@ int main(void) {
     snprintf(folder_dir, sizeof(folder_dir), "%s", hdd_dir);
     smw_load_progress(g_test_sram);
     CHECK(load_info.bad == 1 && load_info.bad_state[0] == COPY_UNREADABLE);
+    {  /* v0.18: o SMW_LOG.TXT mostra o errno do arquivo que nao pode ser lido */
+      char rel[512];
+      smw_load_report(rel, sizeof(rel));
+      CHECK(strstr(rel, "SMW.SRM nao pode ser lido (errno 5)\n") != NULL);
+    }
     CHECK(smw_save_progress(yellow) && !error_text[0] && hdd_eio == 0);
     snprintf(p, sizeof(p), "%sSMW_S1.BAD", hdd_dir);
     FILE *bad = __real_fopen(p, "rb");
@@ -482,6 +493,23 @@ int main(void) {
     n = smw_read_text("TRAPACAS.LIG", lido, 16384, false, NULL, 0);
     CHECK(n == 9000 && !memcmp(lido, grande, 9000));
   }
+
+  /* 12. Aberto pela rede (host:, bancada e PCSX2; v0.18): arquivo que falta da errno 1
+         (PS2LINK) ou 5 (HostFS do PCSX2), nao ENOENT. Pasta vazia, sem Memory Card:
+         nada conta como ilegivel (antes: SAVE ILEGIVEL) e o save vai para a pasta. */
+  for (int e = 1; e <= 5; e += 4) {
+    fresh();
+    usb_host_errno = e;
+    mc_present[0] = 0;
+    reboot();
+    CHECK(load_info.store == -1 && load_info.bad == 0);
+    CHECK(smw_save_progress(yellow) && !error_text[0]);
+    CHECK(usb_get("SMW.SRM", buf, sizeof(buf)) == SAVE_BYTES);
+    CHECK(usb_get("SMW.TMP", buf, sizeof(buf)) < 0);
+    reboot();
+    CHECK(load_info.store == STORE_FOLDER && load_info.bad == 0 && !memcmp(g_test_sram, yellow, SMW_SRAM_BYTES));
+  }
+  usb_host_errno = 0;
 
   printf("Saves entre midias: %d verificacoes OK.\n", checks);
   return 0;

@@ -201,6 +201,10 @@ RomResult smw_find_rom(const char *boot, uint8_t **rom, char path[SMW_PATH], uin
 
 /* file_read() results besides the byte count. */
 enum { FILE_ABSENT = -1, FILE_ERROR = -2 };
+/* v0.18: o errno do ultimo FILE_ERROR do fopen/fread (pendrive ou host:); 0 nos outros
+   casos. Vai para o SMW_LOG.TXT ao lado do "nao pode ser lido": aberto pela rede (host:,
+   bancada e PCSX2), os saves que nao existem apareciam assim, sem dizer o codigo. */
+static int read_errno;
 
 /* Detail of the last failed operation during a save, shown after the codes
    as "M<step><result><file>" for the memory card (e.g. "M2-4T") and
@@ -363,7 +367,17 @@ static bool caminho_fatfs(const char *path) {
 #endif
 }
 
+/* v0.18: o jogo aberto pela rede (host:, o PS2LINK da bancada ou o HostFS do PCSX2). */
+static bool caminho_host(const char *path) {
+#ifdef SMW_TESTE_HOST
+  return SMW_TESTE_HOST(path);
+#else
+  return strncmp(path, "host", 4) == 0;
+#endif
+}
+
 static int file_read(const char *path, uint8_t *buf, int cap) {
+  read_errno = 0;
 #ifdef _EE
   int port;
   const char *name;
@@ -382,12 +396,18 @@ static int file_read(const char *path, uint8_t *buf, int cap) {
        drivers 5 pode ser EIO (erro de leitura): la nada muda. */
     enum { FR_NO_FILE = 4, FR_NO_PATH = 5 };  /* FRESULT do FatFs (ff.h) */
     if (caminho_fatfs(path) && (errno == FR_NO_FILE || errno == FR_NO_PATH)) return FILE_ABSENT;
+    /* v0.18: aberto pela rede (host:, so em teste), o arquivo que nao existe volta com
+       errno 1 pelo PS2LINK da bancada e 5 pelo HostFS do PCSX2 (os dois medidos com o
+       "(errno N)" do SMW_LOG.TXT), nao com ENOENT. Antes os saves que faltavam contavam
+       como "nao pode ser lido" e a tela mostrava SAVE ILEGIVEL. */
+    if (caminho_host(path) && (errno == 1 || errno == 5)) return FILE_ABSENT;
+    read_errno = errno;
     usb_fail(path, 5, errno);
     return FILE_ERROR;
   }
   int n = (int)fread(buf, 1, cap, f);
   bool failed = ferror(f) != 0;
-  if (failed) usb_fail(path, 6, errno);
+  if (failed) read_errno = errno, usb_fail(path, 6, errno);
   fclose(f);
   return failed ? FILE_ERROR : n;
 }
@@ -669,7 +689,8 @@ static struct {
   int bad;                 /* files found but unreadable or corrupt */
   int bad_store[STORE_COUNT * FILE_COUNT], bad_file[STORE_COUNT * FILE_COUNT];
   CopyState bad_state[STORE_COUNT * FILE_COUNT];
-} load_info = {-1, -1, false, 0, 0, {0}, {0}, {0}};
+  int bad_errno[STORE_COUNT * FILE_COUNT];  /* read_errno do arquivo (0 = sem codigo) */
+} load_info = {-1, -1, false, 0, 0, {0}, {0}, {0}, {0}};
 
 /* v0.13.8: o que o SMW.SRM do lugar ativo tem (o progresso carregado ou o
    ultimo save que deu certo). Ao escolher o arquivo na tela inicial o jogo
@@ -721,6 +742,7 @@ void smw_load_progress(uint8_t *save) {
       if (copy.state != COPY_VALID) {
         int i = load_info.bad++;
         load_info.bad_store[i] = store, load_info.bad_file[i] = file, load_info.bad_state[i] = copy.state;
+        load_info.bad_errno[i] = copy.state == COPY_UNREADABLE ? read_errno : 0;
         store_bad[store] = true;
         continue;
       }
@@ -776,10 +798,16 @@ void smw_load_report(char *out, size_t size) {
                                "O jogo comeca vazio e os arquivos sao preservados (.BAD).\n");
   else
     used = snprintf(out, size, "Progresso: nenhum save encontrado (jogo novo).\n");
-  for (int i = 0; i < load_info.bad && used >= 0 && (size_t)used < size; ++i)
-    used += snprintf(out + used, size - used, "  ATENCAO: %s %s %s\n", kPlace[load_info.bad_store[i]],
+  for (int i = 0; i < load_info.bad && used >= 0 && (size_t)used < size; ++i) {
+    used += snprintf(out + used, size - used, "  ATENCAO: %s %s %s", kPlace[load_info.bad_store[i]],
                      kSaveNames[load_info.bad_file[i]],
                      load_info.bad_state[i] == COPY_UNREADABLE ? "nao pode ser lido" : "corrompido");
+    if (used < 0 || (size_t)used >= size) break;
+    if (load_info.bad_errno[i])
+      used += snprintf(out + used, size - used, " (errno %d)\n", load_info.bad_errno[i]);
+    else
+      used += snprintf(out + used, size - used, "\n");
+  }
 }
 
 void smw_storage_report(char *out, size_t size) {

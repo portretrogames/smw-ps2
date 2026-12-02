@@ -103,14 +103,22 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 - **Versão nova e pacotes:** `#define SMW_VERSAO` em `Fonte/ps2/main.c`, `LEIA-ME.txt`, SHA-256 no
   `README.md`, depois `python3 Fonte/fazer_pacotes.py --simular` e sem `--simular` (publica em
   `ELF OU ISO TESTE` e `../Github`). Lista completa no LEIA-PRIMEIRO.
-- **Bancada (PS2 real):** este port não tem script de bancada próprio (nada no repositório nem
-  em `../INSTRUÇÕES IA`). O teste do dono é pelo OPL (pendrive/ISO). A bancada usa os scripts
-  gerais de `~/cap_tmp` (`volta_ps2link.sh`, `esperar_ps2link.sh`, `ciclo_mc.sh`...), que não
-  são deste projeto: leia o script antes de usar. Se usar a bancada: trava
-  `/tmp/ps2_bancada.lock`; ao terminar, `ps2ctl off`. Script próprio ainda não existe: se for
-  criado, guardar em `testes/` e citar aqui.
-- **Revisão:** `~/PROJETOS/revisar.sh HEAD~1` → `revisoes/<data>-completa.md`. Arquivo novo só
-  entra no diff com `git add -N <arquivo>`.
+- **Bancada (PS2 real, desde 01/12/2026):** `bash testes/rodar_port_ps2.sh [segundos] [rótulo]
+  ["botões"]` roda o ELF no PS2 da bancada pelo PS2LINK (`host:`), sem pendrive: pega a trava
+  `/tmp/ps2_bancada.lock`, espera outro teste de bancada (ps2client ou script de outro port),
+  abre o PS2LINK do Memory Card (`testes/abrir_ps2link_mc0.sh`, cópia da do RnRR), copia o ELF
+  e a ROM para uma pasta em `/tmp` (apagada no fim), começa em 480p (a placa não mostra o 240p),
+  tira fotos pela placa e desliga o PS2 no fim (`ps2ctl off`). `ELF=` escolhe o ELF (o das
+  versões publicadas é o do ps2dev v2.0.0). Saída em `../ELF OU ISO TESTE/resultados_video/
+  port_<data>_<rótulo>/` (fotos, `log.txt` com as linhas `SMW:` e o `SMW_LOG.TXT`). Aberto
+  por `host:` o jogo não reinicia o IOP (`main.c`, `start_drivers`). Um teste por vez.
+- **Revisão:** `~/PROJETOS/revisar.sh HEAD~1` → `revisoes/<data>-completa.md` e
+  `.equipe/ULTIMA_REVISAO.md` (time de IAs, `~/PROJETOS/_EQUIPE/equipe.py`: ChatGPT + Gemini
+  em 12/2026). Sem argumento revisa o que não foi commitado; para mandar um foco, chame
+  `python3 ~/PROJETOS/_EQUIPE/equipe.py revisar --foco "..."` (o `revisar.sh` passa o 1º
+  argumento como `--base`). Arquivo novo só entra no diff com `git add -N <arquivo>`.
+- **Contagem para um desenho pelo GS:** `python3 testes/contar_linhas_gs.py "../ROM/Super Mario
+  World (USA).zip"` (só mede; regras no começo do `testes/contar_linhas_gs.c`).
 
 ## Ciclo de cada tarefa
 1. Ler os arquivos envolvidos e o catálogo de erros.
