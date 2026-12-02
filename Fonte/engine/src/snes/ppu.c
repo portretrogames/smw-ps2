@@ -798,6 +798,12 @@ const uint32_t *PpuGsPaletaFundo(Ppu *ppu) {
   return PpuPrepareBackdropPalette(ppu, true);
 }
 
+static inline uint32_t PpuBlendRgb(Ppu *ppu, unsigned a, unsigned b, bool half, bool subtract);
+uint32_t PpuGsMistura(Ppu *ppu, unsigned a, unsigned b, bool half, bool subtract) {
+  PpuPreparePalette(ppu);
+  return PpuBlendRgb(ppu, a, b, half, subtract);
+}
+
 static void PpuPreparePalette(Ppu *ppu) {
   unsigned brightness = PPU_brightness(ppu);
   if (ppu->paletteValid && ppu->paletteBrightness == brightness) return;

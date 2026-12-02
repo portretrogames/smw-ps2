@@ -32,4 +32,17 @@ void ritmo_inicia(Ritmo *r);
    que ela rodou. Devolve os passos sem desenho da proxima volta (1 ou 2). */
 int ritmo_proxima(Ritmo *r, int quadros, int passos);
 
+/* Modo de teste de 60 imagens por segundo (12/2026, L2+R2+R1, comeca
+   desligado): cada volta roda so o passo desenhado e troca a imagem no
+   primeiro quadro da TV depois do trabalho. Uma volta que passou de 1
+   quadro deixa passos atrasados e a seguinte roda um passo sem desenho
+   antes, ate pagar (a mesma divida, com o mesmo limite e a mesma pausa);
+   se a volta com o passo a mais tambem atrasou e a divida nao baixou, a
+   seguinte roda dois (o jogo nao fica preso em 2 passos por 2 quadros); se
+   essa volta coube num quadro, o passo que sobrou fica de credito (divida
+   -1) e paga a proxima volta que atrasar.
+   quadros: 1 ou mais. Devolve os passos sem desenho da proxima volta (0, 1
+   ou 2). */
+int ritmo_proxima60(Ritmo *r, int quadros, int passos);
+
 #endif

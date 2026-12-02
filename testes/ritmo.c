@@ -84,6 +84,57 @@ int main(void) {
   CONFERE(ritmo_proxima(&r, 2, 3) == 1 && r.divida == 0);
   CONFERE(ritmo_proxima(&r, 5, 2) == 2 && r.divida == RITMO_DIVIDA_MAX);
   CONFERE(ritmo_proxima(&r, RITMO_PAUSA + 1, 3) == 1 && r.divida == 0);
+  /* modo de teste de 60 imagens (12/2026): 1 quadro por volta; atrasou, um passo a mais */
+  ritmo_inicia(&r);
+  CONFERE(ritmo_proxima60(&r, 1, 1) == 0 && r.divida == 0);
+  CONFERE(ritmo_proxima60(&r, 2, 1) == 1 && r.divida == 1);
+  CONFERE(ritmo_proxima60(&r, 1, 2) == 0 && r.divida == 0);
+  CONFERE(ritmo_proxima60(&r, 4, 1) == 1 && r.divida == RITMO_DIVIDA_MAX);
+  CONFERE(ritmo_proxima60(&r, 2, 2) == 2 && r.divida == RITMO_DIVIDA_MAX);  /* não baixou: 2 a mais */
+  CONFERE(ritmo_proxima60(&r, 2, 3) == 1 && r.divida == 1);
+  CONFERE(ritmo_proxima60(&r, RITMO_PAUSA + 1, 2) == 0 && r.divida == 0);
+  /* revisão 2: os dois passos a mais couberam num quadro; o que sobrou fica de crédito */
+  CONFERE(ritmo_proxima60(&r, 2, 1) == 1 && r.divida == 1);
+  CONFERE(ritmo_proxima60(&r, 2, 2) == 2 && r.divida == 1);
+  CONFERE(ritmo_proxima60(&r, 1, 3) == 0 && r.divida == -1);
+  CONFERE(ritmo_proxima60(&r, 2, 1) == 0 && r.divida == 0);
+  {  /* quadros da TV 2, 2, 1 repetidos: o jogo não se adianta nem se atrasa a cada ciclo */
+    ritmo_inicia(&r);
+    static const int seq[3] = {2, 2, 1};
+    long quadros = 0, passos = 0;
+    int sem = 0;
+    for (long v = 0; v < 3000; ++v) {
+      quadros += seq[v % 3], passos += sem + 1;
+      sem = ritmo_proxima60(&r, seq[v % 3], sem + 1);
+      CONFERE(quadros - passos >= -1 && quadros - passos <= RITMO_DIVIDA_MAX);
+    }
+    printf("60 imagens, 2-2-1 repetido: %ld passos em %ld quadros\n", passos, quadros);
+  }
+  {  /* 60 imagens: 12 ms (cabe em 1 quadro) dá 60 por segundo; 20 e 32 ms e um pico de 20 ms
+        seguido de 14 ms com 4 ms de lógica (revisão 1: não fica preso em 30): o jogo anda
+        junto com a TV */
+    for (int k = 0; k < 4; ++k) {
+      ritmo_inicia(&r);
+      long quadros = 0, passos = 0, desenhados = 0, quadros_fim = 0, desenhados_fim = 0;
+      int sem = 0;
+      for (long v = 0; v < 1800; ++v) {
+        const double custo = k == 0 ? 12.0 : k == 1 ? 20.0 : k == 2 ? 32.0 : (v == 100 ? 20.0 : 14.0);
+        const double logica = k == 3 ? 4.0 : LOGICA_MS;
+        double ms = sem * logica + custo;
+        int q = (int)ceil(ms / QUADRO_MS - 1e-9);
+        if (q < 1) q = 1;
+        quadros += q, passos += sem + 1, desenhados++;
+        if (v >= 1000) quadros_fim += q, desenhados_fim++;
+        sem = ritmo_proxima60(&r, q, sem + 1);
+        CONFERE(sem >= 0 && sem <= 2);
+      }
+      CONFERE(quadros - passos >= -1 && quadros - passos <= RITMO_DIVIDA_MAX);
+      if (k == 0) CONFERE(quadros == 1800 && desenhados == 1800);
+      if (k == 3) CONFERE(quadros_fim == desenhados_fim);  /* voltou às 60 depois do pico */
+      printf("60 imagens, caso %d: %ld imagens em %ld quadros (%.1f por segundo), %ld passos\n", k, desenhados,
+             quadros, desenhados * 59.82 / quadros, passos);
+    }
+  }
   puts(falhas ? "RITMO: FALHOU" : "RITMO: OK");
   return falhas != 0;
 }

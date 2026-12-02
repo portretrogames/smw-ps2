@@ -44,6 +44,8 @@ def main():
     p.add_argument("--processos", type=int, default=os.cpu_count() or 2)
     p.add_argument("--so", help="Lista de salas (ex.: 0x105,0x106)")
     p.add_argument("--sanitizar", action="store_true", help="Com ASan/UBSan")
+    p.add_argument("--motivos", type=int, default=0, metavar="N",
+                   help="Mostra os N estados da PPU com mais linhas no software (só mede)")
     a = p.parse_args()
     if a.lote < 1 or a.processos < 1 or a.quadros < 1:
         p.error("--lote, --processos e --quadros precisam ser 1 ou mais.")
@@ -59,6 +61,8 @@ def main():
         if not salas:
             p.error("Nenhuma das salas do --so está no testes/salas.json.")
     env = os.environ.copy()
+    if a.motivos:
+        env["SMW_GS_MOTIVOS"] = "1"
     if a.sanitizar:
         env["ASAN_OPTIONS"] = "detect_leaks=0"
         env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
@@ -84,6 +88,7 @@ def main():
     inicio_dif = 0
     total = {"linhas_gs": 0, "linhas_dif": 0, "pontos_dif": 0, "faixas": 0, "tiles": 0, "quadros": 0}
     salas_dif, falhas = [], []
+    motivos = {}
     for grupo, r in zip(grupos, saidas):
         vistas, tem_inicio = set(), False
         for linha in r.stdout.splitlines():
@@ -110,6 +115,9 @@ def main():
         for linha in r.stderr.splitlines():
             if linha.startswith("DIF ") or linha.startswith("     modo"):
                 print(linha)
+            elif linha.startswith("MOTIVO "):
+                _, n, resto = linha.split(" ", 2)
+                motivos[resto] = motivos.get(resto, 0) + int(n)
     if inicio:
         print(f"INICIO: {inicio.get('linhas_gs')} linhas pelo GS, {inicio_dif} diferentes (somando os lotes)")
     print(f"SALAS ({len(salas)}): {total['quadros']} quadros, {total['linhas_gs']} linhas pelo GS em "
@@ -121,6 +129,13 @@ def main():
         print(f"{len(falhas)} rodada(s) pararam:")
         for f in falhas:
             print(f)
+    if a.motivos:
+        for parte in ("INICIO", "SALAS"):
+            lista = sorted(((n, k) for k, n in motivos.items() if k.startswith(parte + " ")), reverse=True)
+            soma = sum(n for n, _ in lista)
+            print(f"Linhas no software, {parte} ({soma}; o INICIO conta uma vez por lote):")
+            for n, k in lista[:a.motivos]:
+                print(f"  {n:9d} {100.0 * n / max(soma, 1):5.1f}%  {k[len(parte) + 1:]}")
     ruim = falhas or salas_dif or inicio_dif
     raise SystemExit(1 if ruim else 0)
 

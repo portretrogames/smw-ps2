@@ -228,6 +228,9 @@ const uint32_t *PpuGsPaleta(Ppu *ppu);
 /* Mistura do fundo com a tela secundária (o atalho do PpuDrawWholeLine para
    $2131 = 0x20): índice i = fundo + cor i; o 0 = fundo + cor fixa. */
 const uint32_t *PpuGsPaletaFundo(Ppu *ppu);
+/* A mistura de duas cores da CGRAM (a e b, 15 bits) como o desenhador faz
+   (PpuBlendRgb): soma ou subtrai, metade se half, com o brilho. */
+uint32_t PpuGsMistura(Ppu *ppu, unsigned a, unsigned b, bool half, bool subtract);
 
 /* Port SMW PS2: textura CT32 do GS, R no byte baixo (como a PPU anterior). */
 static inline uint32_t PpuPackRgb(uint32_t r, uint32_t g, uint32_t b) {

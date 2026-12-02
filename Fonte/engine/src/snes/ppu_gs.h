@@ -9,6 +9,13 @@
    As regras de cada linha estão em PpuGsLinhaVaiPeloGs (as do testes/contar_linhas_gs.c,
    com a mistura do fundo feita por uma paleta pré-misturada, como o desenhador faz).
 
+   Janelas (12/2026): cada linha calcula, ponto a ponto (256 bits), o que as janelas
+   escondem de cada camada (tela principal e secundária) e onde a janela de cor tira a
+   mistura (PpuWindows_Calc e o PpuDrawWholeLine do desenhador: as janelas 1 e 2 juntam
+   por "ou"). As camadas com a mesma máscara em todas as linhas da faixa formam uma
+   classe; o alvo desenha os tiles de cada classe só fora da máscara dela. Os OBJ da
+   tela principal já chegam sem os pontos escondidos.
+
    Os Z (byte alto do PpuZbufType do desenhador):
      fundo 0x05; BG1 0xC0/0x80; BG2 0xB1/0x71; BG3 0xF2 ou 0x32 (bit 3 do $2105)/0x12;
      OBJ (p*4+2)*16 + 4 (paletas 4-7) ou + 6 (paletas 0-3);
@@ -37,30 +44,59 @@ typedef struct PpuGsTile {
   uint8_t tipo;          /* PPU_GS_PALETA_* */
   uint8_t espelho;       /* bit 0 horizontal, bit 1 vertical */
   uint8_t z;
+  uint8_t classe;        /* 0 = sem janela; k = máscara classe[k-1] do PpuGsJanelas */
 } PpuGsTile;
+
+/* 256 bits de uma linha: bit x (palavra x / 32, bit x % 32) = coluna x */
+typedef uint32_t PpuGsMascara[8];
+
+/* As janelas de uma faixa (NULL no faixa() = nenhuma). As máscaras são indexadas pela
+   linha da tela (0-223); só as linhas da faixa valem. */
+typedef struct PpuGsJanelas {
+  unsigned n;                         /* classes 1..n */
+  const PpuGsMascara *classe[6];      /* classe[k-1][y]: colunas onde os tiles da classe k
+                                         não aparecem */
+  const PpuGsMascara *sem_mistura;    /* NULL ou [y]: colunas onde o fundo não mistura */
+  uint32_t fundo_sem_mistura;         /* a cor do fundo nelas */
+} PpuGsJanelas;
 
 typedef struct PpuGsAlvo {
   void *ctx;
   /* uma faixa de linhas da tela (0-223): as cores (256, PpuPackRgb, com o brilho), a
      do fundo e os tiles; Z = 0x05 no fundo. apagada: preto (sem tiles). Os tiles saem
-     da ppu->vram (ou da g_smw_extra_font), que não muda durante o quadro. */
+     da ppu->vram (ou da g_smw_extra_font), que não muda durante o quadro. janelas: NULL
+     ou as máscaras (o fundo usa fundo_sem_mistura nas colunas sem mistura). */
   void (*faixa)(void *ctx, const Ppu *ppu, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
                 const uint32_t *normal, const uint32_t *fundo_paleta,
-                const PpuGsTile *tiles, unsigned n);
+                const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *janelas);
   /* OBJ de uma linha (0-223): os pontos x0..x1-1 (0 <= x0 < x1 <= 256) de o (o objBuffer
      do desenhador a partir da coluna 0 da tela: byte baixo = índice da CGRAM, 0 = sem
-     OBJ; byte alto = Z), com as cores da faixa (cores[índice]). Fora de x0..x1 não há
-     OBJ na linha. */
+     OBJ; byte alto = Z), com as cores da faixa (cores[índice]) ou, se cor_x não for
+     NULL, a cor de cada coluna (cor_x[x], já com a mistura de cor). Fora de x0..x1 não
+     há OBJ na linha. */
   void (*obj)(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsigned x1,
-              const uint32_t *cores);
+              const uint32_t *cores, const uint32_t *cor_x);
   /* a linha (0-223) foi desenhada pelo software no renderBuffer da PPU */
   void (*soft)(void *ctx, unsigned y);
   /* fim do quadro */
   void (*fim)(void *ctx);
 } PpuGsAlvo;
 
+/* por que uma linha fica com o software (o primeiro que pega) */
+enum {
+  PPU_GS_MOTIVO_NENHUM, PPU_GS_MOTIVO_LARGO, PPU_GS_MOTIVO_MODO, PPU_GS_MOTIVO_16X16, PPU_GS_MOTIVO_HIRES,
+  PPU_GS_MOTIVO_RECORTE, PPU_GS_MOTIVO_MISTURA, PPU_GS_MOTIVO_OBJ_SECUNDARIA, PPU_GS_MOTIVO_MOSAICO,
+  PPU_GS_MOTIVOS
+};
+
 typedef struct PpuGsInfo {
   unsigned long quadros, linhas_gs, linhas_soft, faixas, tiles, linhas_obj;
+  unsigned long linhas_janela;            /* linhas pelo GS com máscara de janela (camadas ou OBJ) */
+  unsigned long motivos[PPU_GS_MOTIVOS];  /* linhas no software por motivo */
+  /* registros da última linha no software (diagnóstico do medidor): $2105, $212C/D,
+     $212E/F, $2130, $2131, $2106 e as janelas ($2123-$2125) */
+  uint8_t ult_modo, ult_tm, ult_ts, ult_tmw, ult_tsw, ult_cgwsel, ult_cgadsub, ult_mosaico;
+  uint32_t ult_janelas;
   /* com PpuGsRelogio: tempo (no relógio dele) do gancho de cada linha (tudo), das faixas
      (tiles e o alvo; t_tiles: só a lista de tiles), dos OBJ da linha e do fim do quadro
      (o alvo) */
@@ -69,6 +105,8 @@ typedef struct PpuGsInfo {
 
 /* Relógio para medir (no PS2, o Count do EE); NULL = sem medida. */
 extern uint32_t (*PpuGsRelogio)(void);
+/* Teste no PC: chamado em cada linha que fica com o software (NULL = nada). */
+extern void (*PpuGsAoSoft)(const Ppu *ppu, unsigned y);
 
 /* Liga no ppu (ppu->gsLinha). tambem_soft: o desenhador de software desenha todas as
    linhas também (para comparar no PC). */

@@ -68,6 +68,9 @@ static unsigned screen_w = SMW_WIDTH, screen_pitch = SMW_WIDTH;
    gs_desenho: ligado agora (só no 4:3; no 16:9 o desenhador de software segue). */
 static bool gs_quer, gs_ok, gs_desenho;
 static void gs_aplica(void);
+/* 12/2026, em teste (L2+R2+R1, começa desligado, não fica gravado): 60 imagens por
+   segundo, uma por quadro da TV (ritmo_proxima60). */
+static bool modo60;
 /* L2+R2+SELECT pediu a lista de trapaças (o laço principal abre depois do passo). */
 static bool abre_trapacas;
 
@@ -561,8 +564,10 @@ static uint32_t present(void) {
      the loop at 2 frames but let images stay 1 or 3 frames when the work
      went back and forth around one frame (Antigravity and Codex review).
      The wait only reads the flag: gsKit_vsync_wait clears it first, so a
-     blank arriving between a test and that call was lost (review 2). */
-  while (!(*GS_CSR & 8)) {}
+     blank arriving between a test and that call was lost (review 2).
+     12/2026, 60 images (test): only gsKit_sync_flip, at the first blank
+     after the work. */
+  if (!modo60) while (!(*GS_CSR & 8)) {}
   gsKit_sync_flip(gs);
   gsKit_vsync_nowait();  /* clears VSINT: the next blank says a frame passed */
   return ticks;
@@ -593,11 +598,12 @@ static uint32_t relogio_ee(void) { return cpu_ticks(); }
    convertidos; fim: o fim do quadro, com a última faixa e os OBJ). As bases recomeçam a
    cada sessão (medidor ligado, GS ligado: o PpuGsLiga zera as contas) e a cada contador
    que voltou para trás (motor refeito); contas em 64 bits (revisão 1). */
-static struct { unsigned long q, gs, soft, tiles, obj; } gs_base;
+static struct { unsigned long q, gs, soft, tiles, obj, janela, motivos[PPU_GS_MOTIVOS]; } gs_base;
 static void gs_medidor_recomeca(void) {
   const PpuGsInfo *i = PpuGsInfoLe();
   gs_base.q = i->quadros, gs_base.gs = i->linhas_gs, gs_base.soft = i->linhas_soft;
-  gs_base.tiles = i->tiles, gs_base.obj = i->linhas_obj;
+  gs_base.tiles = i->tiles, gs_base.obj = i->linhas_obj, gs_base.janela = i->linhas_janela;
+  memcpy(gs_base.motivos, i->motivos, sizeof(gs_base.motivos));
   PpuGsZeraTempos();
   SmwGsTempos t;
   smw_gs_tempos(&t);
@@ -605,7 +611,7 @@ static void gs_medidor_recomeca(void) {
 static void gs_medidor_log(void) {
   const PpuGsInfo *i = PpuGsInfoLe();
   if (i->quadros < gs_base.q || i->linhas_gs < gs_base.gs || i->linhas_soft < gs_base.soft ||
-      i->tiles < gs_base.tiles || i->linhas_obj < gs_base.obj) {
+      i->tiles < gs_base.tiles || i->linhas_obj < gs_base.obj || i->linhas_janela < gs_base.janela) {
     gs_medidor_recomeca();
     return;
   }
@@ -616,13 +622,33 @@ static void gs_medidor_log(void) {
     const uint64_t d = (uint64_t)q * EE_TICKS_PER_TENTH_MS;
 #define GS_MS(v) (unsigned)((uint64_t)(v) / d) / 10, (unsigned)((uint64_t)(v) / d) % 10
     smw_log("Medidor GS: linhas %u.%u (faixas %u.%u: tiles %u.%u, sujos %u.%u; OBJ %u.%u) fim %u.%u "
-            "(OBJ %u.%u) espera %u.%u MS; por quadro %lu linhas GS, %lu soft, %lu tiles, %lu com OBJ; "
-            "CLUT %lu vezes",
+            "(OBJ %u.%u) espera %u.%u MS; por quadro %lu linhas GS, %lu soft, %lu tiles, %lu com OBJ, "
+            "%lu com janela; CLUT %lu vezes",
             GS_MS(i->t_linhas), GS_MS(i->t_faixas), GS_MS(i->t_tiles), GS_MS(t.sujos), GS_MS(i->t_obj),
             GS_MS(i->t_fim), GS_MS(t.obj), GS_MS(t.espera), (i->linhas_gs - gs_base.gs) / q,
             (i->linhas_soft - gs_base.soft) / q, (i->tiles - gs_base.tiles) / q,
-            (i->linhas_obj - gs_base.obj) / q, (unsigned long)t.cluts);
+            (i->linhas_obj - gs_base.obj) / q, (i->linhas_janela - gs_base.janela) / q, (unsigned long)t.cluts);
 #undef GS_MS
+    /* linhas no software na amostra (q quadros), por motivo (os nomes do PPU_GS_MOTIVO_*;
+       o total, não a média: um motivo de poucas linhas também aparece; revisão 1) */
+    static const char *const nomes[PPU_GS_MOTIVOS] = {
+      "outro", "16:9", "modo", "16x16", "hires", "recorte", "mistura", "OBJ na secundaria", "mosaico"};
+    char texto[160];
+    size_t n = 0;
+    texto[0] = 0;
+    for (unsigned k = 0; k < PPU_GS_MOTIVOS && n < sizeof(texto); ++k) {
+      const unsigned long m = i->motivos[k] >= gs_base.motivos[k] ? i->motivos[k] - gs_base.motivos[k] : 0;
+      if (m) {
+        const int r = snprintf(texto + n, sizeof(texto) - n, "%s%s %lu", n ? ", " : "", nomes[k], m);
+        if (r < 0) break;
+        n += (size_t)r;
+      }
+    }
+    if (texto[0])
+      smw_log("Medidor GS: linhas no software em %lu quadros: %s (a ultima: modo %02x TM %02x TS %02x TMW %02x "
+              "TSW %02x janelas %06lx cgwsel %02x cgadsub %02x mosaico %02x)", q, texto, i->ult_modo, i->ult_tm, i->ult_ts,
+              i->ult_tmw, i->ult_tsw, (unsigned long)i->ult_janelas, i->ult_cgwsel, i->ult_cgadsub,
+              i->ult_mosaico);
   }
   gs_medidor_recomeca();
 }
@@ -708,6 +734,11 @@ static uint16_t video_hotkeys(uint16_t game, uint16_t raw, uint16_t *previous) {
     else if (gs_quer) aviso = "GS DEPOIS DAS TRAPACAS", motivo = " (depois da lista de trapacas)";
     show_video_notice(aviso);
     smw_log("L2+R2+L1: desenho pelo GS %s%s", gs_quer ? "pedido" : "desligado", motivo);
+  }
+  if (pressed & PAD_R1) {  /* 12/2026, em teste: 60 ou 30 imagens por segundo */
+    modo60 = !modo60;
+    show_video_notice(modo60 ? "60 IMAGENS POR SEGUNDO" : "30 IMAGENS POR SEGUNDO");
+    smw_log("L2+R2+R1: %d imagens por segundo (em teste)", modo60 ? 60 : 30);
   }
   if ((pressed & PAD_CROSS) && !smw_16_9_vale(video.modo)) {
     show_video_notice("16:9 SO NO 480P");
@@ -1214,14 +1245,16 @@ int main(int argc, char **argv) {
     const uint32_t now = cpu_ticks();
     int fields = (int)((now - last + field / 2) / field);
     /* The first loop, or the first after a pause (last not taken at a
-       flip), can measure less than the 2 frames the flips are apart. */
-    if (fields < 2) fields = 2;
+       flip), can measure less than the 2 frames the flips are apart (1 in
+       the 60 images test). */
+    const bool sessenta = modo60;  /* the hotkey runs inside the loop's steps */
+    if (fields < (sessenta ? 1 : 2)) fields = sessenta ? 1 : 2;
     last = now;
     if (perf_loop((unsigned)pending, logic, draw, send)) {
       smw_log("Medidor: %s", perf.text);
       if (gs_desenho) gs_medidor_log();
     }
-    pending = ritmo_proxima(&ritmo, fields, pending + 1);
+    pending = sessenta ? ritmo_proxima60(&ritmo, fields, pending + 1) : ritmo_proxima(&ritmo, fields, pending + 1);
     if (log_after_loop) {
       /* Meter turned off: the write stops the game for a moment; like a
          save, it is not counted as late frames to catch up. */

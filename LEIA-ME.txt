@@ -186,9 +186,15 @@ Durante o jogo (segurando L2 + R2):
   SMW_LOG.TXT; ao desligar, o arquivo é gravado (veja LOG DO CONSOLE).
 - L2 + R2 + L1 (em teste): liga/desliga o desenho pelo GS. O GS desenha
   as linhas da tela que consegue desenhar igual ao desenho normal (a
-  maior parte das fases) e as outras continuam como sempre; o DESENHO
-  do medidor cai. Só no 4:3 ("GS SO NO 4:3" no 16:9); começa desligado
-  e não fica gravado.
+  maior parte das fases, o mapa e o título) e as outras continuam como
+  sempre; o DESENHO do medidor cai. Só no 4:3 ("GS SO NO 4:3" no 16:9);
+  começa desligado e não fica gravado.
+- L2 + R2 + R1 (em teste): 60 imagens por segundo em vez de 30 (uma a
+  cada quadro da TV). Com o desenho pelo GS ligado, o título, o mapa e
+  as fases testadas cabem; onde não cabe (a transição com mosaico ao
+  entrar numa fase), a imagem fica mais tempo na tela e o jogo roda
+  passos sem desenhar para seguir a TV. Começa desligado e não fica
+  gravado.
 
 O ritmo do jogo segue a atualização da TV, e o som se ajusta a ela sem
 travar a imagem. Desde a v0.15 o jogo roda os 60 quadros de cada

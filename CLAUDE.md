@@ -119,6 +119,8 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
   argumento como `--base`). Arquivo novo só entra no diff com `git add -N <arquivo>`.
 - **Contagem para um desenho pelo GS:** `python3 testes/contar_linhas_gs.py "../ROM/Super Mario
   World (USA).zip"` (só mede; regras no começo do `testes/contar_linhas_gs.c`).
+- **60 imagens por segundo (12/2026, em teste, L2+R2+R1, começa desligado):** `modo60` no
+  `main.c` e `ritmo_proxima60` no `ritmo.c` (testes/ritmo.c simula).
 - **Desenho pelo GS (12/2026, em teste, L2+R2+L1, começa desligado, só no 4:3):**
   `Fonte/engine/src/snes/ppu_gs.c` decide cada linha (`PpuGsLinhaVaiPeloGs`) e monta faixas,
   tiles e OBJ; `Fonte/ps2/gs_ps2.c` é o alvo no GS (pacotes do GIF no contexto 2). Qualquer

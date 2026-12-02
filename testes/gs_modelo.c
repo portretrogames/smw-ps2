@@ -58,12 +58,19 @@ static unsigned texel(const Ppu *p, const PpuGsTile *t, unsigned px, unsigned py
   return c;
 }
 
+static inline bool m_bit(const PpuGsMascara m, unsigned x) { return (m[x >> 5] >> (x & 31u)) & 1u; }
+
 static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
                     const uint32_t *normal, const uint32_t *fundo_paleta,
-                    const PpuGsTile *tiles, unsigned n) {
+                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan) {
   (void)ctx;
   for (unsigned y = y0; y <= y1; ++y) {
-    for (unsigned x = 0; x < 256; ++x) M.fb[y][x] = apagada ? 0 : fundo, M.zb[y][x] = 0x05;
+    for (unsigned x = 0; x < 256; ++x) {
+      /* o fundo: a cor da faixa, ou a sem mistura nas colunas da janela de cor */
+      const bool sem = !apagada && jan && jan->sem_mistura && m_bit(jan->sem_mistura[y], x);
+      M.fb[y][x] = apagada ? 0 : sem ? jan->fundo_sem_mistura : fundo;
+      M.zb[y][x] = 0x05;
+    }
     M.gs[y] = 1;
   }
   M.faixas++;
@@ -71,12 +78,19 @@ static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   for (unsigned i = 0; i < n; ++i) {
     const PpuGsTile *t = &tiles[i];
     const uint32_t *pal = t->tipo == PPU_GS_PALETA_FUNDO ? fundo_paleta : normal;
+    if (t->classe && (!jan || t->classe > jan->n || t->classe > 6)) {
+      fprintf(stderr, "m_faixa: tile da classe %u sem a máscara\n", t->classe);
+      exit(EXIT_FAILURE);
+    }
     for (unsigned py = 0; py < 8; ++py) {
       int y = t->y + (int)py;
       if (y < (int)y0 || y > (int)y1) continue;  /* recorte da faixa (SCISSOR) */
       for (unsigned px = 0; px < 8; ++px) {
         int x = t->x + (int)px;
         if (x < 0 || x > 255) continue;
+        /* janela: a coluna escondida para a classe do tile (no GS, o teste do alfa do
+           destino) */
+        if (t->classe && m_bit(jan->classe[t->classe - 1u][y], (unsigned)x)) continue;
         unsigned c = texel(p, t, px, py);
         if (!c) continue;                          /* teste de alfa: índice 0 transparente */
         if (t->z <= M.zb[y][x]) continue;          /* teste de Z "maior" */
@@ -90,7 +104,7 @@ static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
 /* Só as colunas x0..x1-1 (as outras ficam sem OBJ): se a faixa do motor deixasse um
    ponto de fora, a comparação com o software acusa. */
 static void m_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsigned x1,
-                  const uint32_t *cores) {
+                  const uint32_t *cores, const uint32_t *cor_x) {
   (void)ctx;
   if (y >= PPU_GS_LINHAS || x0 >= x1 || x1 > 256) {
     fprintf(stderr, "m_obj: linha %u colunas %u..%u fora do quadro\n", y, x0, x1);
@@ -100,7 +114,7 @@ static void m_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsi
   for (unsigned x = x0; x < x1; ++x) {
     const unsigned v = o[x];
     if (!(v & 0xffu)) continue;
-    M.obj_cor[y][x] = cores[v & 0xffu];
+    M.obj_cor[y][x] = cor_x ? cor_x[x] : cores[v & 0xffu];
     M.obj_z[y][x] = (uint8_t)(v >> 8);
   }
   M.tem_obj[y] = 1;
@@ -149,6 +163,63 @@ static void m_fim(void *ctx) {
 
 static PpuGsAlvo alvo = {NULL, m_faixa, m_obj, m_soft, m_fim};
 
+/* ---------------------------------------------- SMW_GS_MOTIVOS: o que fica no software --- */
+/* Com SMW_GS_MOTIVOS=1, cada linha que não vai pelo GS (PpuGsAoSoft) conta numa tabela
+   pelo estado da PPU (o que decide); no fim, "MOTIVO <n> <parte> <estado>" no stderr (o
+   gs_modelo.py soma). A comparação continua igual. */
+typedef struct Assinatura {
+  uint8_t bgmode, tm, ts, tmw, tsw, cgwsel, cgadsub, mosaico, setini, j1, j2, obj;
+  uint32_t janelas;
+} Assinatura;
+enum { MAX_ASS = 4096 };
+static struct { Assinatura a; unsigned long n; } g_ass[MAX_ASS];
+static unsigned g_nass;
+static const char *g_parte = "INICIO";
+
+static uint8_t estado_janela(unsigned l, unsigned r) {
+  return l > r ? 0 : (l == 0 && r == 255) ? 1 : 2;  /* vazia, cheia, parte */
+}
+
+static void ao_soft(const Ppu *p, unsigned y) {
+  (void)y;
+  {
+    Assinatura a;
+    memset(&a, 0, sizeof(a));
+    a.bgmode = p->bgmode;
+    a.tm = p->screenEnabled[0];
+    a.ts = p->screenEnabled[1];
+    a.tmw = p->screenWindowed[0];
+    a.tsw = p->screenWindowed[1];
+    a.cgwsel = p->cgwsel;
+    a.cgadsub = p->cgadsub;
+    a.mosaico = (p->mosaic & 0xf0u) ? p->mosaic : 0;
+    a.setini = p->setini;
+    a.j1 = estado_janela(p->window1left, p->window1right);
+    a.j2 = estado_janela(p->window2left, p->window2right);
+    a.obj = p->lineHasSprites;
+    a.janelas = (uint32_t)p->windowsel & 0xffffffu;
+    unsigned i;
+    for (i = 0; i < g_nass; ++i)
+      if (memcmp(&g_ass[i].a, &a, sizeof(a)) == 0) break;
+    if (i == g_nass && g_nass < MAX_ASS) {
+      g_ass[g_nass].a = a;
+      g_ass[g_nass++].n = 0;  /* a entrada pode ter sido usada no INICIO (revisão 1) */
+    }
+    if (i < MAX_ASS) g_ass[i].n++;
+  }
+}
+
+static void imprime_motivos(void) {
+  for (unsigned i = 0; i < g_nass; ++i) {
+    const Assinatura *a = &g_ass[i].a;
+    fprintf(stderr, "MOTIVO %lu %s modo %02x TM %02x TS %02x TMW %02x TSW %02x janelas %06x j1 %u j2 %u "
+            "cgwsel %02x cgadsub %02x mosaico %02x setini %02x obj %u\n",
+            g_ass[i].n, g_parte, a->bgmode, a->tm, a->ts, a->tmw, a->tsw, (unsigned)a->janelas, a->j1,
+            a->j2, a->cgwsel, a->cgadsub, a->mosaico, a->setini, a->obj);
+  }
+  g_nass = 0;
+}
+
 static void imprime(const char *rotulo) {
   printf("%s quadros=%lu linhas_gs=%lu linhas_dif=%lu pontos_dif=%lu faixas=%lu tiles=%lu\n", rotulo,
          M.quadros, M.linhas_gs, M.linhas_dif, M.pontos_dif, M.faixas, M.tiles);
@@ -194,6 +265,8 @@ int main(int argc, char **argv) {
   free(rom);
   alvo.ctx = g_snes->ppu;
   PpuGsLiga(g_snes->ppu, &alvo, true);
+  const bool motivos = getenv("SMW_GS_MOTIVOS") != NULL;
+  if (motivos) PpuGsAoSoft = ao_soft;
   M.sala = 0xFFF;
   for (unsigned passo = 0; passo < 1800; ++passo) quadro(entrada_no_passo(passo));
   if (misc_game_mode != 0x14) {
@@ -202,6 +275,10 @@ int main(int argc, char **argv) {
   }
   unsigned long total_dif = M.linhas_dif;
   imprime("INICIO");
+  if (motivos) {
+    imprime_motivos();
+    g_parte = "SALAS";
+  }
   memcpy(ram_base, g_ram, sizeof(g_ram));
   snes_base = *g_snes;
   ppu_base = *g_snes->ppu;
@@ -242,6 +319,7 @@ int main(int argc, char **argv) {
     snprintf(rotulo, sizeof(rotulo), "SALA %03X chegou=%u", sala, chegou);
     imprime(rotulo);
   }
+  if (motivos) imprime_motivos();
   const PpuGsInfo *i = PpuGsInfoLe();
   printf("TOTAL linhas_gs=%lu linhas_soft=%lu faixas=%lu tiles=%lu linhas_obj=%lu linhas_dif=%lu\n",
          i->linhas_gs, i->linhas_soft, i->faixas, i->tiles, i->linhas_obj, total_dif);

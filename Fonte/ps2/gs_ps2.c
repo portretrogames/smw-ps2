@@ -45,6 +45,8 @@ enum { LINHAS = PPU_GS_LINHAS, Z_FUNDO = 0x05 };
    (1ull << 34) /* TCC */ | (1ull << 35) /* DECAL */ | ((u64x)(cbp) << 37) | ((u64x)(cld) << 61))
 #define TEST(ate, atst, aref, zte, ztst) \
   ((u64x)(ate) | ((u64x)(atst) << 1) | ((u64x)(aref) << 4) | ((u64x)(zte) << 16) | ((u64x)(ztst) << 17))
+/* o teste do alfa do destino (DATE, DATM): o bit 31 do quadro CT32 */
+#define TEST_D(ate, atst, aref, datm, zte, ztst) (TEST(ate, atst, aref, zte, ztst) | (1ull << 14) | ((u64x)(datm) << 15))
 #define PRIM_SPRITE(tme, abe) (6ull | ((u64x)(tme) << 4) | ((u64x)(abe) << 6) | (1ull << 8) | (1ull << 9))
 #define XYZ(x, y, z) ((u64x)(((2048 + (x)) << 4) & 0xffff) | ((u64x)(((2048 + (y)) << 4) & 0xffff) << 16) | ((u64x)(z) << 32))
 #define UV(u, v) ((u64x)((u) & 0x3fff) | ((u64x)((v) & 0x3fff) << 16))
@@ -331,9 +333,16 @@ static void cluts(const uint32_t *normal, const uint32_t *fundo) {
 }
 
 /* -------------------------------------------------------------- desenho --- */
+/* FRAME e ZBUF do contexto 2 no nosso quadro: fbmsk = bits que o desenho não muda;
+   zmsk = 1, não grava o Z */
+static u64x frame2(uint32_t fbmsk) {
+  return (u64x)(S.alvo / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24) | ((u64x)fbmsk << 32);
+}
+static u64x zbuf2(unsigned zmsk) { return (u64x)(S.z / 8192u) | ((u64x)PSMZ_32 << 24) | ((u64x)zmsk << 32); }
+
 static void estado(void) {
-  ad(R_FRAME_2, (u64x)(S.alvo / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24));
-  ad(R_ZBUF_2, (u64x)(S.z / 8192u) | ((u64x)PSMZ_32 << 24));
+  ad(R_FRAME_2, frame2(0));
+  ad(R_ZBUF_2, zbuf2(0));
   ad(R_XYOFFSET_2, (u64x)(2048 << 4) | ((u64x)(2048 << 4) << 32));
   ad(R_TEX1_2, 0);
   ad(R_CLAMP_2, 0);
@@ -350,14 +359,70 @@ static void comeca_quadro(const Ppu *p) {
   ad(R_TEXFLUSH, 0);
 }
 
+/* grupo do tile: a classe da janela (0-6), depois o tipo de paleta, o cache e a paleta */
+enum { GRUPOS = 7u * 48u };
 static unsigned grupo(const PpuGsTile *t) {
   unsigned pal = t->bpp == 4 ? (unsigned)t->paleta >> 4 : (unsigned)t->paleta >> 2;
   unsigned g = (t->extra ? 16u : t->bpp == 4 ? 8u : 0u) + (pal & 7u);
-  return g + (t->tipo == PPU_GS_PALETA_FUNDO ? 24u : 0u);
+  return (t->classe < 7u ? t->classe : 6u) * 48u + g + (t->tipo == PPU_GS_PALETA_FUNDO ? 24u : 0u);
+}
+
+/* Sprites de uma linha (y) nas colunas ligadas de m: XYZ2 aos pares (REGLIST), com o
+   PRIM e o RGBAQ que estiverem valendo. A maior parte das palavras é toda 0 ou toda 1. */
+static void trechos(const PpuGsMascara m, unsigned y) {
+  uint16_t ini[128], fim[128];
+  unsigned n = 0, x0 = 0;
+  bool dentro = false;
+  for (unsigned w = 0; w < 8u; w++) {
+    const uint32_t v = m[w];
+    if (v == 0) {
+      if (dentro) { ini[n] = (uint16_t)x0; fim[n++] = (uint16_t)(w * 32u); dentro = false; }
+      continue;
+    }
+    if (v == 0xffffffffu) {
+      if (!dentro) { x0 = w * 32u; dentro = true; }
+      continue;
+    }
+    for (unsigned b = 0; b < 32u; b++) {
+      const bool liga = (v >> b) & 1u;
+      if (liga && !dentro) { x0 = w * 32u + b; dentro = true; }
+      else if (!liga && dentro) { ini[n] = (uint16_t)x0; fim[n++] = (uint16_t)(w * 32u + b); dentro = false; }
+    }
+  }
+  if (dentro) { ini[n] = (uint16_t)x0; fim[n++] = 256; }
+  if (!n) return;
+  fecha_ad();
+  cabe(n + 2u);
+  g_pac[g_n++] = TAG(n, 0, 1, 2);
+  g_pac[g_n++] = (u64x)R_XYZ2 | ((u64x)R_XYZ2 << 4);
+  for (unsigned k = 0; k < n; k++) {
+    g_pac[g_n++] = XYZ(ini[k], (int)y, Z_FUNDO);
+    g_pac[g_n++] = XYZ(fim[k], (int)y + 1, Z_FUNDO);
+  }
+}
+
+/* Janela de uma classe: o bit 31 (alfa) do quadro vira 1 nas colunas escondidas das
+   linhas y0..y1 e 0 no resto (só o bit 31 é gravado; sem Z); depois os tiles da classe
+   passam só onde ele é 0 (DATE) e não o mudam. */
+static void marca_classe(const PpuGsMascara *m, unsigned y0, unsigned y1) {
+  ad(R_FRAME_2, frame2(0x7fffffffu));
+  ad(R_ZBUF_2, zbuf2(1));
+  ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
+  ad(R_PRIM, PRIM_SPRITE(0, 0));
+  ad(R_RGBAQ, 0);
+  ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+  ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  ad(R_RGBAQ, 0x80000000ull);
+  for (unsigned y = y0; y <= y1; y++) trechos(m[y], y);
+  ad(R_FRAME_2, frame2(0x80000000u));
+  ad(R_ZBUF_2, zbuf2(0));
+  ad(R_TEST_2, TEST_D(1, ATST_GREATER, 0, 0, 1, ZTST_GREATER));
+  ad(R_PRIM, PRIM_SPRITE(1, 0));
 }
 
 static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
-                    const uint32_t *normal, const uint32_t *fundo_paleta, const PpuGsTile *tiles, unsigned n) {
+                    const uint32_t *normal, const uint32_t *fundo_paleta, const PpuGsTile *tiles, unsigned n,
+                    const PpuGsJanelas *jan) {
   (void)ctx;
   if (!S.pronto || y0 > y1 || y1 >= LINHAS) return;
   comeca_quadro(p);
@@ -369,20 +434,34 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   ad(R_RGBAQ, (u64x)((apagada ? 0 : fundo) & 0xffffffu) | 0x80000000ull);
   ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
   ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
-  if (apagada || !n) return;
-  /* os tiles, agrupados pela paleta (uma TEX0 por grupo) */
-  unsigned cont[48], ini[48];
+  if (apagada) return;
+  /* janela de cor: o fundo sem mistura nas colunas dela */
+  if (jan && jan->sem_mistura) {
+    ad(R_RGBAQ, (u64x)(jan->fundo_sem_mistura & 0xffffffu) | 0x80000000ull);
+    for (unsigned y = y0; y <= y1; y++) trechos(jan->sem_mistura[y], y);
+  }
+  if (!n) return;
+  /* os tiles, agrupados pela classe da janela e pela paleta (uma TEX0 por grupo) */
+  unsigned cont[GRUPOS], ini[GRUPOS];
   memset(cont, 0, sizeof(cont));
   if (n > sizeof(S.ordem) / sizeof(S.ordem[0])) n = sizeof(S.ordem) / sizeof(S.ordem[0]);
   for (unsigned i = 0; i < n; i++) cont[grupo(&tiles[i])]++;
-  for (unsigned g = 0, i = 0; g < 48u; g++) { ini[g] = i; i += cont[g]; }
+  for (unsigned g = 0, i = 0; g < GRUPOS; g++) { ini[g] = i; i += cont[g]; }  /* 336: pouco por faixa */
   for (unsigned i = 0; i < n; i++) S.ordem[ini[grupo(&tiles[i])]++] = (uint16_t)i;
   ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
   ad(R_PRIM, PRIM_SPRITE(1, 0));
-  for (unsigned g = 0, i = 0; g < 48u; g++) {
+  unsigned classe = 0;
+  bool valida = true;
+  for (unsigned g = 0, i = 0; g < GRUPOS && i < n; g++) {
     unsigned c = cont[g];
     if (!c) continue;
-    const unsigned tipo = g / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
+    if (g / 48u != classe) {  /* tiles de uma classe com janela (a ppu_gs.c manda a máscara) */
+      classe = g / 48u;
+      valida = jan && classe <= jan->n;
+      if (valida) marca_classe(jan->classe[classe - 1u], y0, y1);
+    }
+    if (!valida) { i += c; continue; }
+    const unsigned tipo = (g % 48u) / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
     unsigned tbp, tbw, tw, th, sh, cbp;
     if (kind == 0) { tbp = S.c2 / 256u; tbw = 8; tw = 9; th = 9; sh = 6; cbp = 8u + pal; }
     else if (kind == 1) { tbp = S.c4 / 256u; tbw = 4; tw = 8; th = 9; sh = 5; cbp = pal; }
@@ -406,12 +485,26 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
       g_pac[g_n++] = UV(u1, v1); g_pac[g_n++] = XYZ(t->x + 8, t->y + 8, t->z);
     }
   }
+  if (classe) {
+    /* o bit 31 (alfa) da faixa de volta a 1, como o resto do quadro (revisão 1: a
+       textura não fica com alfa 0 nas colunas visíveis); depois o quadro inteiro de novo */
+    ad(R_FRAME_2, frame2(0x7fffffffu));
+    ad(R_ZBUF_2, zbuf2(1));
+    ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
+    ad(R_PRIM, PRIM_SPRITE(0, 0));
+    ad(R_RGBAQ, 0x80000000ull);
+    ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+    ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+    ad(R_FRAME_2, frame2(0));
+    ad(R_ZBUF_2, zbuf2(0));
+    ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
+  }
 }
 
 /* Uma passada só: o objBuffer do motor (x0..x1-1) vira pontos CT32 com o Z no alfa. As
    colunas sobem em múltiplos de 4 (uma qw); as de fora de x0..x1 ficam zeradas. */
 static void p_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsigned x1,
-                  const uint32_t *cores) {
+                  const uint32_t *cores, const uint32_t *cor_x) {
   (void)ctx;
   if (!S.pronto || y >= LINHAS || x0 >= x1 || x1 > 256u) return;
   const unsigned a0 = x0 & ~3u, a1 = (x1 + 3u) & ~3u;
@@ -423,7 +516,7 @@ static void p_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsi
     const unsigned v = o[x], i = v & 0xffu;
     if (!i) { d[x] = 0; continue; }
     const unsigned zz = v >> 8;
-    d[x] = (cores[i] & 0xffffffu) | ((uint32_t)zz << 24);
+    d[x] = ((cor_x ? cor_x[x] : cores[i]) & 0xffffffu) | ((uint32_t)zz << 24);
     if (zz != ult) { S.z_obj[zz >> 5] |= 1u << (zz & 31u); ult = zz; }
     algum = true;
   }
