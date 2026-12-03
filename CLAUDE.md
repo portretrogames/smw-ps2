@@ -139,3 +139,7 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
    achado (descartados com o motivo), pacotes se for versão nova.
 6. Atualizar o LEIA-PRIMEIRO (e o catálogo, se foi erro) e reportar: o que mudou, onde foi
    testado (PC, PCSX2 ou console) e como conferir no console.
+
+## Ferramentas comuns (03/12/2026)
+Use o que está em "Ferramentas do time" no `PORT RETROGAMES/CLAUDE.md`: `rgforge` (PCSX2 e console com veredito), monitor do kit (`KIT_MARCA`, `rgmon.py`), PCSX2/DuckStation com MCP e as skills `rg-*`.
+- **Monitor aqui:** o port ainda não usa o ps2-port-kit (camada própria até ser revisado, decisão de 02/12). Para usar o monitor: trazer o kit com `ps2-port-kit/ferramentas/sincronizar.sh` (combinar antes) ou copiar só `monitor.h/.c` + `iop/rgmon`. O medidor próprio (LOGICA/DESENHO/ENVIO) continua valendo.
