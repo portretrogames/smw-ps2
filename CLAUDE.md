@@ -140,6 +140,9 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 6. Atualizar o LEIA-PRIMEIRO (e o catálogo, se foi erro) e reportar: o que mudou, onde foi
    testado (PC, PCSX2 ou console) e como conferir no console.
 
+## Pendências dos estudos de SNES (04/12/2026)
+Ver `docs/PENDENCIAS_ESTUDOS_SNES.md`: correção do KON no `Fonte/engine/src/snes/dsp.c` (notas com fase aleatória; duas vozes na mesma nota se cancelam), stick esquerdo como direcional, VRAM conferida no build. Fazer um item por vez, com teste na bancada. Ferramentas de teste no `ps2-port-kit/snes/testes/` (kit 0.16.0).
+
 ## Ferramentas comuns (03/12/2026)
 Use o que está em "Ferramentas do time" no `PORT RETROGAMES/CLAUDE.md`: `rgforge` (PCSX2 e console com veredito), monitor do kit (`KIT_MARCA`, `rgmon.py`), PCSX2/DuckStation com MCP e as skills `rg-*`.
 - **Monitor aqui:** o port ainda não usa o ps2-port-kit (camada própria até ser revisado, decisão de 02/12). Para usar o monitor: trazer o kit com `ps2-port-kit/ferramentas/sincronizar.sh` (combinar antes) ou copiar só `monitor.h/.c` + `iop/rgmon`. O medidor próprio (LOGICA/DESENHO/ENVIO) continua valendo.
