@@ -7,7 +7,7 @@ antes dele: abaixo está quem fez cada parte.
 
 | Quem | O que fez |
 |---|---|
-| **Guilherme Soti** — [Retrogames Patos de Minas](https://github.com/guilhermesoti) | Ideia e direção do projeto, todos os testes num PlayStation 2 de verdade (pelo OPL), relatos dos erros vistos no console e as escolhas da tradução (Princesa Peach, botões do PS2 nas dicas, "FIM DE JOGO") e do visual |
+| **Guilherme Soti** — [Retrogames Patos de Minas](https://github.com/portretrogames) | Ideia e direção do projeto, todos os testes num PlayStation 2 de verdade (pelo OPL), relatos dos erros vistos no console e as escolhas da tradução (Princesa Peach, botões do PS2 nas dicas, "FIM DE JOGO") e do visual |
 | **Claude** (Anthropic, pelo Claude Code) | Desenvolvimento do port: camada PS2 (vídeo 240p/480p no GS, áudio, controles, Memory Card, USB), correções a partir dos testes no console, tradução para português feita dentro do port, ícone do save, abertura, documentação na v0.9, a adaptação das partes do port de blashy101 e os testes de salas e da câmera; na v0.10, a tela 16:9 (colunas extras na PPU, cenário e objetos carregados mais longe) e os testes dela; na v0.11, o Gravador SMW PS2 e a tela FORMATO DA TELA; na v0.12, a auditoria e os efeitos nas colunas do 16:9; na v0.13, a tela AJUSTES, o 480i, a suavização em três níveis e a saída de 1280 pontos |
 
 ## O jogo em C (a base de tudo)

@@ -2,7 +2,7 @@
 
 Port da Retrogames Patos de Minas baseado no trabalho de engenharia reversa do projeto snesrev/smw. A lógica de Super Mario World é compilada em C para o processador do PS2. Para jogar, o executável lê gráficos, mapas, sons e tabelas de uma cópia americana do cartucho fornecida pelo jogador.
 
-**Versão 0.18 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
+**Versão 0.18.1 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
 
 - Roda direto no processador do PS2 (não é emulador do SNES inteiro): a lógica do jogo é C compilado para o Emotion Engine.
 - Tela AJUSTES no começo: vídeo 240p (cabo AV, qualquer TV; o recomendado) ou 480p (componente/HDMI), tela 4:3 ou 16:9 e idioma, sempre com os pixels nítidos. Vídeo novo só fica se você confirmar que a imagem apareceu.
@@ -37,7 +37,7 @@ make -C Fonte -j4
 sha256sum APPS/SMW/SMW.ELF
 ```
 
-O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `kit/iop/audsrv/` (PS2SDK com o volume do PCM corrigido e as correções do kit comum dos ports da Retrogames; veja o `LEIA-ME.txt` dessa pasta). A pasta `kit/` é a cópia do kit comum dos ports da Retrogames (ps2-port-kit: o repositório do kit não é publicado, cada port leva a sua cópia; `kit/ORIGEM.txt` diz de qual versão, e a licença está no `kit/README.md`): o Mario usa dela a logomarca 3D da vinheta, o analógico como direcional, os modos de vídeo do teste na bancada, o `audsrv` e a conferência da VRAM. O SHA-256 do ELF da v0.18 obtido com o ps2dev v2.0.0 foi `67c52bef63752941257668a136f12fb87a52dd7430d44960a70b4c8b870d68f0`.
+O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `kit/iop/audsrv/` (PS2SDK com o volume do PCM corrigido e as correções do kit comum dos ports da Retrogames; veja o `LEIA-ME.txt` dessa pasta). A pasta `kit/` é a cópia do kit comum dos ports da Retrogames (ps2-port-kit: o repositório do kit não é publicado, cada port leva a sua cópia; `kit/ORIGEM.txt` diz de qual versão, e a licença está no `kit/README.md`): o Mario usa dela a logomarca 3D da vinheta, o analógico como direcional, os modos de vídeo do teste na bancada, o `audsrv` e a conferência da VRAM. O SHA-256 do ELF da v0.18.1 obtido com o ps2dev v2.0.0 foi `04e6e5ad45f56059da2fada4249d9c29694d33ef3cc047344f38d79d5245592b`.
 
 ## Gravador SMW PS2 (programa no PC)
 
@@ -346,15 +346,15 @@ Projeto **gratuito**, feito por fãs. Ele existe graças a:
   **[gsKit](https://github.com/ps2dev/gsKit)**: as ferramentas e bibliotecas do PS2.
 - **[OPL](https://github.com/ps2homebrew/Open-PS2-Loader)**: para rodar no console.
 
-Feito por **Guilherme Soti** ([Retrogames Patos de Minas](https://github.com/guilhermesoti)), que
+Feito por **Guilherme Soti** ([Retrogames Patos de Minas](https://github.com/portretrogames)), que
 dirigiu o projeto e testou tudo num PS2 de verdade, com a ajuda de inteligência artificial:
 **Claude** (Anthropic) no desenvolvimento. O que cada um fez está em **[CREDITOS.md](CREDITOS.md)**;
 as licenças dos componentes estão em [Licencas/](Licencas/).
 
 ## Apoie o projeto
 
-O port é e vai continuar gratuito. Se ele te ajudou e você quiser apoiar os próximos (como um port do
-Tekken 3), pode doar qualquer valor:
+O port é e vai continuar gratuito. Se ele te ajudou e você quiser ajudar a desenvolver os próximos
+ports, pode doar qualquer valor:
 
 <p align="center">
   <img src="docs/pix-qrcode.png" alt="QR code Pix para doação" width="220"><br>

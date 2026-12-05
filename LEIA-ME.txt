@@ -1,5 +1,5 @@
 SUPER MARIO WORLD PARA PLAYSTATION 2
-Retrogames Patos de Minas | v0.18 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
+Retrogames Patos de Minas | v0.18.1 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
 
 O QUE VOCÊ PRECISA
 
@@ -368,6 +368,13 @@ gráficos, mapas e sons vêm da cópia americana de SNES fornecida por
 você. O carregador confere o CRC32 B19ED489 e aceita cabeçalho de
 copiador de 512 bytes. Se houver um arquivo inválido na pasta, o jogo
 continua procurando os outros nomes antes de mostrar o erro.
+
+Mudanças da v0.18.1 (beta):
+- A tela "Apoie o projeto" e os textos de apoio dizem agora só para
+  ajudar a desenvolver os próximos ports.
+- O endereço do projeto mudou para
+  https://github.com/portretrogames/smw-ps2 (tela "Apoie o projeto",
+  este LEIA-ME e o README).
 
 Mudanças da v0.18 (beta):
 - A vinheta da Retrogames ganhou a logomarca da loja em 3D no lugar do
@@ -742,11 +749,11 @@ blashy101; a tela 16:9 e o Gravador foram feitos neste port; o PS2 usa
 PS2SDK e gsKit; o Gravador usa as fontes Press Start 2P e VT323 (licença
 SIL OFL). Detalhes em CREDITOS.md.
 
-O port é e vai continuar gratuito. Se quiser apoiar os próximos (como um
-port do Tekken 3), pode doar qualquer valor:
+O port é e vai continuar gratuito. Se quiser ajudar a desenvolver os
+próximos ports, pode doar qualquer valor:
 
   Pix (chave aleatória): f19e4d1b-f35c-4541-919b-87a2cb540b9c
   De fora do Brasil: https://ko-fi.com/guilhermesoti
 
 O QR code do Pix aparece na tela "Apoie o projeto" ao abrir o jogo.
-https://github.com/guilhermesoti/smw-ps2
+https://github.com/portretrogames/smw-ps2

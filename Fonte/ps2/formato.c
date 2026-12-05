@@ -856,14 +856,15 @@ void formato_apoio(uint32_t *destino, const unsigned char *letras, int frame, bo
   caixa_a(bx, oy - 2, bw, 142, 245);  /* quase opaca: o cenario aqui e cheio */
   static const struct { const char *t; uint32_t c; } linhas[] = {
       {"Este port é", BRANCO}, {"gratuito e sempre", BRANCO}, {"vai ser.", BRANCO}, {"", 0},
-      {"Se ele te divertiu,", AZUL}, {"ajude a fazer os", AZUL}, {"próximos ports,", AZUL},
-      {"como o Tekken 3", AZUL}, {"para PS2.", AZUL}, {"", 0},
+      {"Se ele te divertiu,", AZUL}, {"ajude a desenvolver", AZUL}, {"os próximos ports.", AZUL}, {"", 0},
       {"Pix: aponte a", OURO}, {"câmera do celular", OURO}, {"para o QR.", OURO}};
-  for (int i = 0; i < (int)(sizeof(linhas) / sizeof(linhas[0])); i++)
-    if (linhas[i].t[0]) texto(bx + 7, oy + 5 + i * 10, linhas[i].t, linhas[i].c, 1);
+  /* v0.18.1: o texto fica no meio da caixa (com 13 linhas dava o oy + 5 de antes). */
+  const int nl = (int)(sizeof(linhas) / sizeof(linhas[0])), ty = oy - 2 + (142 - (nl * 10 - 2)) / 2;
+  for (int i = 0; i < nl; i++)
+    if (linhas[i].t[0]) texto(bx + 7, ty + i * 10, linhas[i].t, linhas[i].c, 1);
   mistura(0, 174, W, H - 174, 0x000000, 210);
   texto_em(0, W, 177, "Do exterior: ko-fi.com/guilhermesoti", AZUL);
-  texto_em(0, W, 188, "github.com/guilhermesoti/smw-ps2", AZUL);
+  texto_em(0, W, 188, "github.com/portretrogames/smw-ps2", AZUL);
   if (pode_seguir && (frame / 30) % 2 == 0) texto_em(0, W, 205, "Pressione X ou START para jogar", BRANCO);
   else if (!pode_seguir) texto_em(0, W, 205, "Retrogames Patos de Minas", CINZA);
 }

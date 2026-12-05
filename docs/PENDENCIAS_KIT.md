@@ -2,6 +2,13 @@
 
 Cada item é do agente deste port: um por vez, com teste na bancada.
 
+## Telas com o tema do jogo (kit 0.21.0, 04/12/2026)
+
+**Nada a fazer no Mario.** O `kit/tema.h` deixa as telas comuns do kit (AJUSTES, apoio, erro...) com a cara de cada
+jogo, no estilo das telas do Mario. O Mario continua com as telas próprias (`Fonte/ps2/formato.c`, escolha do
+Guilherme na v0.18) e não compila `kit/src/abertura.c` nem `kit/src/ajustes.c` (do kit só o `logo3d.c` entra no
+build); a cópia do kit foi só sincronizada na v0.18.1.
+
 ## Testes na bancada: modos de vídeo padrão (kit 0.17.0, 04/12/2026)
 
 **Feito na v0.18 (04/12/2026).** O Mario passou a ter a cópia do kit (`kit/`, `sincronizar.sh --sem-ps1`; a camada

@@ -57,6 +57,8 @@ Toda mudança no kit vai com o registro, no mesmo commit da base:
   (0.11.0): abertura (vinheta com a logomarca 3D, título, "Apoie o projeto" com o QR do Pix), AJUSTES, carregando,
   teste do vídeo, lista de trapaças e as trapaças (SNES e PS1); 0.12.0: tela de erro ("JOGO NÃO ENCONTRADO"). Desenhadas num quadro 320 x 224; o port mostra,
   lê os botões e manda o som. Opcionais: `EE_OBJS += $(KIT_TELAS_OBJS)` e `EE_LIBS += -ldebug`.
+- `include/kit/tema.h` (0.21.0) — **o visual de cada jogo nas telas comuns**: cores, caixas, cena do jogo atrás,
+  fonte do jogo e ícone (como no Mario). Sem tema, as telas de sempre.
 - `include/kit/teste_video.h` + `ferramentas/bancada/matriz_video.sh` (0.17.0) — **modos de vídeo padrão dos testes na bancada**: 480p 4:3, 480p 16:9 e 240p 4:3 (240p só pelo log; 480i 4:3 só para a foto do 240p). Só no ELF de teste (`-DKIT_TESTE_VIDEO`).
 - `include/`, `src/`, `iop/`, `kit.mk` — **base PS2** (qualquer port: PS1, SNES…).
   Inclui (0.10.0) `kit/logo3d.h`: a logomarca da Retrogames em 3D para a vinheta de abertura

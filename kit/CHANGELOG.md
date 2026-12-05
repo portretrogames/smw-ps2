@@ -1,5 +1,26 @@
 # Changelog — ps2-port-kit
 
+## 0.21.0 — 04/12/2026 (tema de cada jogo nas telas comuns)
+Pedido do Guilherme: as telas antes do jogo (AJUSTES, teste do vídeo, trapaças, carregando, erro, o título e a
+tela de apoio com o QR) com a cara de cada jogo, como no Super Mario World (cena do jogo atrás, caixas no estilo
+das mensagens do jogo, a fonte do jogo, a moeda girando).
+- **`include/kit/tema.h`** (novo): `KitTema` com as cores, o estilo das caixas (`KIT_CAIXA_LINHA` ou
+  `KIT_CAIXA_DUPLA`, opacidade), moldura sim/não, títulos com contorno, e três ganchos do port: `fundo()` (a cena
+  do jogo, escurecida pelo kit), `letra()` (a fonte do jogo, até 16 x 16, com cair na do PS2SDK onde faltar) e um
+  ícone animado ao lado da linha marcada. `kit_tema_padrao()` dá as cores de sempre; `kit_tema()` passa a valer;
+  `kit_tema_iris()` é a transição em círculo do Mario. A vinheta da Retrogames continua igual (com o fundo do jogo
+  atrás só com `vinheta_com_fundo`).
+- `ajustes.c` e `abertura.c` desenham pelo tema. **Sem `kit_tema()`, as telas saem ponto por ponto iguais às de
+  antes** (`testes/telas_pc.c`: 22 telas, mesmo hash antes e depois).
+- Nada muda no build dos ports: o desenho do tema (`src/tema_desenho.h`) entra no `kit_ajustes.o`, porque o
+  Makefile do Tekken, o CMake do SOTN e o script do RnRR listam os arquivos do kit um a um.
+- Arte do jogo só a dos arquivos do jogador, lida na hora; nunca no repositório nem no pacote.
+- Revisão (ChatGPT + Gemini): a vinheta (marca da Retrogames) fica sempre na fonte do PS2SDK; ícone inválido
+  zera as medidas; `letra_espaco` de 0 a 8; só C3 80..BF vira Latin-1 para a fonte do jogo; título com fundo que
+  desistiu no meio volta ao preto.
+- Fica com cada port (pendência em `docs/PENDENCIAS_KIT.md`): tirar a cena, a fonte e o ícone do jogo, os efeitos
+  sonoros do jogo nos menus e a transição entre as telas.
+
 ## 0.20.0 — 04/12/2026 (AJUSTES: idioma só das telas; textos para os ports de PS1)
 Pedido do Guilherme: a tela AJUSTES no SOTN, que ainda não tem tradução.
 - **`KitAjustesJogo.idioma_so_telas`** (campo novo no fim; 0 = como antes): 1 = a linha Idioma diz "Telas do port em

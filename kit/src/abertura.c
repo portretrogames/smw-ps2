@@ -1,8 +1,11 @@
 /* kit/src/abertura.c — ver kit/abertura.h (0.11.0). Veio de snes/abertura/intro.c (que veio do port do
  * Yu-Gi-Oh!), separando o desenho (aqui, igual para todos) de mostrar na tela, ler os botões e mandar o som
- * (do port, pelas funções do KitAbertura). Mesmas cenas, tempos e textos; a logo 3D no lugar do cubo (0.10.0). */
+ * (do port, pelas funções do KitAbertura). Mesmas cenas, tempos e textos; a logo 3D no lugar do cubo (0.10.0).
+ * 0.21.0: o título e a tela de apoio com o tema do jogo (kit/tema.h: fundo, cores, caixas, fonte); a vinheta
+ * continua a da Retrogames (com o fundo do jogo atrás só se o tema pedir). Sem tema, igual a antes. */
 #include "kit/abertura.h"
 #include "kit/logo3d.h"
+#include "kit/tema.h"
 #include "abertura_qr.h"
 #include <math.h>
 #include <stdint.h>
@@ -117,15 +120,24 @@ static uint32_t scale_rgb(uint32_t rgb, int level) /* level 0..256 */ {
 }
 
 /* Texto na fonte 8x8 do PS2SDK, 6 pixels de avanco por letra. */
-static int text_w(const char *s, int scale) { return (int)strlen(s) * 6 * scale - scale; }
+/* 0.21.0: pela fonte do tema (sem tema: a 8x8 do PS2SDK, como antes) */
+static int so_marca;  /* na vinheta (marca da Retrogames): sempre a fonte do PS2SDK, sem o tema */
+static int text_w(const char *s, int scale) {
+  if (so_marca) return (int)strlen(s) * 6 * scale - scale;
+  return kit_tema_largura(msx, s, scale);
+}
 static void text(int x, int y, const char *s, uint32_t rgb, int scale) {
   if (!rgb) return;
-  for (; *s; s++, x += 6 * scale) {
-    const unsigned char *g = msx + (unsigned char)*s * 8;
-    for (int r = 0; r < 8; r++)
-      for (int c = 0; c < 6; c++)
-        if (g[r] & (0x80 >> c)) fill(x + c * scale, y + r * scale, scale, scale, rgb);
+  if (so_marca) {
+    for (; *s; s++, x += 6 * scale) {
+      const unsigned char *g = msx + (unsigned char)*s * 8;
+      for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 6; c++)
+          if (g[r] & (0x80 >> c)) fill(x + c * scale, y + r * scale, scale, scale, rgb);
+    }
+    return;
   }
+  kit_tema_texto(canvas_px, W, H, msx, x, y, s, rgb, scale);
 }
 static void text_c(int y, const char *s, uint32_t rgb, int scale) {
   text((W - text_w(s, scale)) / 2, y, s, rgb, scale);
@@ -133,7 +145,13 @@ static void text_c(int y, const char *s, uint32_t rgb, int scale) {
 /* Texto com sombra, para ler bem na TV. */
 static void text_cs(int y, const char *s, uint32_t rgb, int scale) {
   int x = (W - text_w(s, scale)) / 2;
-  text(x + 1, y + 1, s, 0x000001, scale);
+  if (!so_marca && rgb && kit_tema_atual()->contorno_texto) {  /* por cima da cena do jogo */
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++)
+        if (dx || dy) text(x + dx, y + dy, s, 0x000001, scale);
+  } else {
+    text(x + 1, y + 1, s, 0x000001, scale);
+  }
   text(x, y, s, rgb, scale);
 }
 
@@ -159,31 +177,39 @@ static float rnd(void) {
 
 /* ---- cena 3: apoie o projeto ---- */
 static void support_screen(const KitAbertura *ab, int frame, int can_go) {
-  for (int y = 0; y < H; y++) {
-    uint32_t c = (uint32_t)(10 + y * 14 / H) << 16 | (uint32_t)(12 + y * 6 / H) << 8 | (uint32_t)(40 + y * 30 / H);
-    for (int x = 0; x < W; x++) canvas_px[y * W + x] = c;
+  const KitTema *t = kit_tema_atual();
+  const int com_cena = kit_tema_fundo(canvas_px, W, H, frame, t->escurece);
+  if (!com_cena) {  /* (o padrão pinta a tela toda: nada do gancho que desistiu sobra) */
+    for (int y = 0; y < H; y++) {
+      uint32_t c = (uint32_t)(10 + y * 14 / H) << 16 | (uint32_t)(12 + y * 6 / H) << 8 | (uint32_t)(40 + y * 30 / H);
+      for (int x = 0; x < W; x++) canvas_px[y * W + x] = c;
+    }
+    /* estrelas lentas */
+    seed = 777;
+    for (int i = 0; i < 60; i++) {
+      int sx = (int)(rnd() * W), sy = (int)(rnd() * H), tw = (int)(rnd() * 60);
+      int k = 40 + (int)(40 * (1 + sinf((frame + tw * 7) * 0.05f)));
+      add_px((sx + frame / 8) % W, sy, k, k, k + 20);
+    }
   }
-  /* estrelas lentas */
-  seed = 777;
-  for (int i = 0; i < 60; i++) {
-    int sx = (int)(rnd() * W), sy = (int)(rnd() * H), tw = (int)(rnd() * 60);
-    int k = 40 + (int)(40 * (1 + sinf((frame + tw * 7) * 0.05f)));
-    add_px((sx + frame / 8) % W, sy, k, k, k + 20);
+  if (!com_cena || !t->sem_moldura) {
+    /* moldura dourada dupla */
+    fill(10, 8, W - 20, 2, t->moldura), fill(10, H - 10, W - 20, 2, t->moldura);
+    fill(10, 8, 2, H - 16, t->moldura), fill(W - 12, 8, 2, H - 16, t->moldura);
+    fill(15, 13, W - 30, 1, t->moldura_escura), fill(15, H - 14, W - 30, 1, t->moldura_escura);
+    fill(15, 13, 1, H - 27, t->moldura_escura), fill(W - 16, 13, 1, H - 27, t->moldura_escura);
   }
-  /* moldura dourada dupla */
-  fill(10, 8, W - 20, 2, 0xC8962E), fill(10, H - 10, W - 20, 2, 0xC8962E);
-  fill(10, 8, 2, H - 16, 0xC8962E), fill(W - 12, 8, 2, H - 16, 0xC8962E);
-  fill(15, 13, W - 30, 1, 0x7A5A1C), fill(15, H - 14, W - 30, 1, 0x7A5A1C);
-  fill(15, 13, 1, H - 27, 0x7A5A1C), fill(W - 16, 13, 1, H - 27, 0x7A5A1C);
+  /* 0.21.0: com a cena do jogo atrás, o texto fica numa caixa do tema */
+  if (com_cena) kit_tema_caixa(canvas_px, W, H, 20, 48, W - 40, 145, 2, t->borda, t->caixa);
 
-  text_cs(22, "APOIE O PROJETO", 0xF2C14E, 2);
-  fill(W / 2 - 95, 41, 190, 1, 0xC8962E);
+  text_cs(22, "APOIE O PROJETO", t->destaque, 2);
+  fill(W / 2 - 95, 41, 190, 1, t->moldura);
   {
     const struct { const char *t; uint32_t c; } lines[] = {
-        {"Este port e gratuito", 0xFFFFFF}, {"e sempre vai ser.", 0xFFFFFF}, {"", 0},
-        {"Se ele te divertiu,", 0xC8D0F0}, {"ajude a fazer os", 0xC8D0F0},
-        {ab->apoio3 ? ab->apoio3 : "proximos ports.", 0xC8D0F0}, {ab->apoio4 ? ab->apoio4 : "", 0xC8D0F0}, {"", 0},
-        {"Pix: aponte a camera", 0xF2C14E}, {"do celular para o QR.", 0xF2C14E}};
+        {"Este port e gratuito", t->texto_forte}, {"e sempre vai ser.", t->texto_forte}, {"", 0},
+        {"Se ele te divertiu,", t->texto}, {"ajude a fazer os", t->texto},
+        {ab->apoio3 ? ab->apoio3 : "proximos ports.", t->texto}, {ab->apoio4 ? ab->apoio4 : "", t->texto}, {"", 0},
+        {"Pix: aponte a camera", t->destaque}, {"do celular para o QR.", t->destaque}};
     for (int i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); i++)
       if (lines[i].t[0]) text(26, 54 + i * 11, lines[i].t, lines[i].c, 1);
   }
@@ -191,16 +217,17 @@ static void support_screen(const KitAbertura *ab, int frame, int can_go) {
   {
     const int m = 2, n = ABERTURA_QR_N, q = 4, size = (n + 2 * q) * m;
     int ox = W - 26 - size, oy = 52;
-    fill(ox - 2, oy - 2, size + 4, size + 4, 0xC8962E);
+    fill(ox - 2, oy - 2, size + 4, size + 4, t->moldura);
     fill(ox, oy, size, size, 0xFFFFFF);
     for (int y = 0; y < n; y++)
       for (int x = 0; x < n; x++)
         if (abertura_qr[y][x] == '1') fill(ox + (q + x) * m, oy + (q + y) * m, m, m, 0x000000);
   }
-  text_c(170, "Do exterior: ko-fi.com/guilhermesoti", 0x9FE0FF, 1);
-  text_c(182, "portretrogames.github.io", 0x9FE0FF, 1);
-  if (can_go && (frame / 30) % 2 == 0) text_cs(199, "Pressione X ou START para jogar", 0xFFFFFF, 1);
-  else if (!can_go) text_cs(199, "Retrogames Patos de Minas", 0x8890B0, 1);
+  text_c(170, "Do exterior: ko-fi.com/guilhermesoti", t->link, 1);
+  text_c(182, "portretrogames.github.io", t->link, 1);
+  if (can_go && (frame / 30) % 2 == 0) text_cs(199, "Pressione X ou START para jogar", t->texto_forte, 1);
+  else if (!can_go) text_cs(199, "Retrogames Patos de Minas", t->apagado, 1);
+  if (com_cena) kit_tema_icone(canvas_px, W, H, 26, 199 - (t->icone_h - 8) / 2, frame);
 }
 
 void kit_abertura(const KitAbertura *ab) {
@@ -228,6 +255,11 @@ void kit_abertura(const KitAbertura *ab) {
     if (f >= A_START && f < C_START) feed_sound(ab);
     else if (f >= C_START && sound) feed_silence(ab);
     memset(canvas_px, 0, sizeof(canvas_px));
+    const KitTema *tm = kit_tema_atual();
+    /* 0.21.0: fundo do jogo atrás da vinheta (bem escuro) e do título, se o tema pedir/tiver */
+    const int vinheta_cena = f >= A_START && f < B_START && tm->vinheta_com_fundo &&
+                             kit_tema_fundo(canvas_px, W, H, f, 200);
+    so_marca = f < B_START;
     if (f < A_START) {
       /* preto */
     } else if (f < B_START) {
@@ -266,7 +298,7 @@ void kit_abertura(const KitAbertura *ab) {
         }
       }
       /* o nome ja esta na logo: embaixo dela, a linha de servicos da marca; o brilho corre na logo */
-      if (f >= LOCK + 70 && f < LOCK + 160) sweep(36, 126, 20 + (f - (LOCK + 70)) * 3);
+      if (f >= LOCK + 70 && f < LOCK + 160 && !vinheta_cena) sweep(36, 126, 20 + (f - (LOCK + 70)) * 3);
       if (f >= LOCK + 40)
         text_c(138, "MANUTENCAO . COMPRA . VENDA", scale_rgb(0xC8D0F0, (f - (LOCK + 40)) * 8), 1);
       if (f >= LOCK + 60) text_c(172, "Patos de Minas - MG", scale_rgb(0xC8D0F0, (f - (LOCK + 60)) * 8), 1);
@@ -274,11 +306,13 @@ void kit_abertura(const KitAbertura *ab) {
       if (f >= A_FADE) bright = 128 - (f - A_FADE) * 128 / (B_START - A_FADE);
     } else if (f < C_START) {
       int a = (f - B_START) * 6;
-      text_cs(56, ab->titulo1 ? ab->titulo1 : "", scale_rgb(0xF2C14E, a), 4);
-      text_cs(94, ab->titulo2 ? ab->titulo2 : "", scale_rgb(0xFFFFFF, a), 2);
-      fill(W / 2 - 80, 116, 160, 1, scale_rgb(0xC8962E, a));
-      text_c(132, "Port nativo para PlayStation 2", scale_rgb(0xC8D0F0, a - 120), 1);
-      text_c(156, line, scale_rgb(0x8890B0, a - 200), 1);
+      if (tm->fundo && !kit_tema_fundo(canvas_px, W, H, f, tm->escurece))
+        memset(canvas_px, 0, sizeof(canvas_px));  /* o gancho pode ter escrito pela metade antes de desistir */
+      text_cs(56, ab->titulo1 ? ab->titulo1 : "", scale_rgb(tm->destaque, a), 4);
+      text_cs(94, ab->titulo2 ? ab->titulo2 : "", scale_rgb(tm->texto_forte, a), 2);
+      fill(W / 2 - 80, 116, 160, 1, scale_rgb(tm->moldura, a));
+      text_c(132, "Port nativo para PlayStation 2", scale_rgb(tm->texto, a - 120), 1);
+      text_c(156, line, scale_rgb(tm->apagado, a - 200), 1);
       if (f < B_START + 20) bright = (f - B_START) * 128 / 20;
       if (f >= B_FADE) bright = 128 - (f - B_FADE) * 128 / (C_START - B_FADE);
     } else {

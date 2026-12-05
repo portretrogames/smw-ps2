@@ -8,9 +8,13 @@
  *
  * O circulo do teste da tela so fica redondo quando a TV esta no modo certo
  * para a opcao marcada: no 16:9 ele e desenhado espremido, e a TV em modo
- * Wide (que estica a imagem 4:3 em 4/3) o deixa redondo de novo. */
+ * Wide (que estica a imagem 4:3 em 4/3) o deixa redondo de novo.
+ *
+ * 0.21.0: as cores, o fundo, as caixas, a fonte e o ícone vêm do tema do jogo (kit/tema.h); sem tema, tudo sai
+ * ponto por ponto como antes (testes/telas_pc.c confere). */
 #include "kit/ajustes.h"
 #include "kit/desenho.h"
+#include "kit/tema.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -28,10 +32,30 @@ void kit_ajustes_jogo(const KitAjustesJogo *j) {
   if (j) jogo = *j;
 }
 
-enum {
-  DOURADO = KIT_COR_DOURADO, AZUL_CLARO = 0xA9C8FF, CINZA = KIT_COR_CINZA, TEXTO = KIT_COR_TEXTO,
-  BRANCO = KIT_COR_BRANCO, CAIXA = 0x080C26, BORDA = 0x34407A, LARANJA = 0xFF9A4A
-};
+/* 0.21.0: as cores são as do tema (padrão: as de sempre); T é lido no começo de cada tela */
+static const KitTema *T;
+#define DOURADO (T->destaque)
+#define AZUL_CLARO (T->rotulo)
+#define CINZA (T->apagado)
+#define TEXTO (T->texto)
+#define BRANCO (T->texto_forte)
+#define CAIXA (T->caixa)
+#define BORDA (T->borda)
+#define LARANJA (T->aviso)
+#define MOLDURA (T->moldura)
+#define MOLDURA_ESCURA (T->moldura_escura)
+
+/* Começo de cada tela: o quadro, a fonte e o tema. */
+static void inicia(uint32_t *destino, const unsigned char *letras) {
+  px = destino;
+  fonte = letras;
+  T = kit_tema_atual();
+}
+
+/* Caixa no estilo do tema (padrão: cheia, com contorno de b pontos). */
+static void caixa(int x, int y, int w, int h, int b, uint32_t cor, uint32_t fundo_cor) {
+  kit_tema_caixa(px, W, H, x, y, w, h, b, cor, fundo_cor);
+}
 
 static void fill(int x, int y, int w, int h, uint32_t rgb) {
   KIT_FILL_CORPO(px, W, H, x, y, w, h, rgb);
@@ -57,39 +81,11 @@ static void contorno(int x, int y, int w, int h, int b, uint32_t rgb) {
   fill(x, y, b, h, rgb), fill(x + w - b, y, b, h, rgb);
 }
 
-/* ---- texto: fonte 8x8 do PS2SDK, 6 pixels por letra ----
-   Os acentos do portugues estao na metade de cima da fonte (MSX). */
-static int glifo(const char **p) {
-  static const unsigned char tabela[][2] = {
-      {0xA1, 0xA0}, {0xA0, 0x85}, {0xA2, 0x83}, {0xA3, 0xB1}, {0xA7, 0x87}, {0xA9, 0x82},
-      {0xAA, 0x88}, {0xAD, 0xA1}, {0xB3, 0xA2}, {0xB4, 0x93}, {0xB5, 0xB5}, {0xBA, 0xA3},
-      {0xBC, 0x81}, {0x87, 0x80}, {0x89, 0x90}, {0x83, 0xB0}, {0x95, 0xB4}};
-  const unsigned char *s = (const unsigned char *)*p;
-  int c = *s++;
-  if (c == 0xC3 && *s) {
-    int u = *s++;
-    c = '?';
-    for (size_t i = 0; i < sizeof(tabela) / sizeof(tabela[0]); i++)
-      if (tabela[i][0] == u) c = tabela[i][1];
-  }
-  *p = (const char *)s;
-  return c;
-}
-
-static int largura(const char *s, int escala) {
-  int n = 0;
-  while (*s) glifo(&s), n++;
-  return n ? n * 6 * escala - escala : 0;
-}
+/* ---- texto: fonte do tema (a 8x8 do PS2SDK, 6 pontos por letra, onde faltar; kit/tema.h) ---- */
+static int largura(const char *s, int escala) { return kit_tema_largura(fonte, s, escala); }
 
 static void texto(int x, int y, const char *s, uint32_t rgb, int escala) {
-  while (*s) {
-    const unsigned char *g = fonte + glifo(&s) * 8;
-    for (int r = 0; r < 8; r++)
-      for (int c = 0; c < 6; c++)
-        if (g[r] & (0x80 >> c)) fill(x + c * escala, y + r * escala, escala, escala, rgb);
-    x += 6 * escala;
-  }
+  kit_tema_texto(px, W, H, fonte, x, y, s, rgb, escala);
 }
 
 /* Centrado na faixa [x0, x0 + w). */
@@ -99,7 +95,13 @@ static void texto_em(int x0, int w, int y, const char *s, uint32_t rgb) {
 
 static void texto_sombra(int y, const char *s, uint32_t rgb, int escala) {
   int x = (W - largura(s, escala)) / 2;
-  texto(x + 1, y + 1, s, 0x000001, escala);
+  if (T->contorno_texto) {  /* por cima da cena do jogo: contorno preto em volta */
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++)
+        if (dx || dy) texto(x + dx, y + dy, s, 0x000001, escala);
+  } else {
+    texto(x + 1, y + 1, s, 0x000001, escala);
+  }
   texto(x, y, s, rgb, escala);
 }
 
@@ -110,7 +112,16 @@ static float sorteio(void) {
   return (float)((semente >> 8) & 0xFFFF) / 65535.0f;
 }
 
+static void moldura(void) {
+  contorno(10, 8, W - 20, H - 16, 2, MOLDURA);
+  contorno(15, 13, W - 30, H - 26, 1, MOLDURA_ESCURA);
+}
+
 static void fundo(int frame) {
+  if (kit_tema_fundo(px, W, H, frame, T->escurece)) {  /* 0.21.0: a cena do jogo */
+    if (!T->sem_moldura) moldura();
+    return;
+  }
   for (int y = 0; y < H; y++) {
     uint32_t c = (uint32_t)(10 + y * 14 / H) << 16 | (uint32_t)(12 + y * 6 / H) << 8 | (uint32_t)(40 + y * 30 / H);
     for (int x = 0; x < W; x++) px[y * W + x] = c;
@@ -121,8 +132,7 @@ static void fundo(int frame) {
     int k = 40 + (int)(40 * (1 + sinf((frame + tw * 7) * 0.05f)));
     mistura((sx + frame / 8) % W, sy, 1, 1, (uint32_t)k << 16 | (uint32_t)k << 8 | (uint32_t)(k + 20), 200);
   }
-  contorno(10, 8, W - 20, H - 16, 2, 0xC8962E);
-  contorno(15, 13, W - 30, H - 26, 1, 0x7A5A1C);
+  moldura();
 }
 
 /* ---- desenhos ---- */
@@ -244,8 +254,8 @@ static const char *valor(const Textos *t, const Ajustes *a, int linha) {
 static void linha_ajuste(const Textos *t, const Ajustes *a, int linha, int frame) {
   int y = LINHA_Y + linha * LINHA_PASSO;
   bool marcada = a->linha == linha;
-  fill(LX, y, LW, LINHA_H, CAIXA);
-  contorno(LX, y, LW, LINHA_H, marcada ? 2 : 1, marcada ? DOURADO : BORDA);
+  caixa(LX, y, LW, LINHA_H, marcada ? 2 : 1, marcada ? DOURADO : BORDA, CAIXA);
+  if (marcada) kit_tema_icone(px, W, H, LX - T->icone_w - 3, y + (LINHA_H - T->icone_h) / 2, frame);
   texto(LX + 9, y + 4, t->rotulo[linha], marcada ? DOURADO : AZUL_CLARO, 1);
   int fim = LX + LW - 8;
   bool sem = linha == AJUSTE_TELA && tela_fixa(a);
@@ -260,8 +270,8 @@ static void linha_ajuste(const Textos *t, const Ajustes *a, int linha, int frame
 static void botao_jogar(const Textos *t, const Ajustes *a, int frame) {
   int w = 96, x = (W - w) / 2, y = LINHA_Y + 4 * LINHA_PASSO + 4;
   bool marcado = a->linha == AJUSTE_JOGAR;
-  fill(x, y, w, LINHA_H, marcado ? 0x3A2A08 : CAIXA);
-  contorno(x, y, w, LINHA_H, marcado ? 2 : 1, marcado ? DOURADO : BORDA);
+  caixa(x, y, w, LINHA_H, marcado ? 2 : 1, marcado ? DOURADO : BORDA, marcado ? T->marcado_fundo : CAIXA);
+  if (marcado) kit_tema_icone(px, W, H, x - T->icone_w - 14, y + (LINHA_H - T->icone_h) / 2, frame);
   texto_em(x, w, y + 4, t->jogar, marcado ? DOURADO : AZUL_CLARO);
   if (marcado && (frame / 20) % 2 == 0) seta(x - 9, y + LINHA_H / 2, 1, DOURADO), seta(x + w + 5, y + LINHA_H / 2, -1, DOURADO);
 }
@@ -269,8 +279,7 @@ static void botao_jogar(const Textos *t, const Ajustes *a, int frame) {
 /* Painel de ajuda da linha marcada. */
 static void painel(const Textos *t, const Ajustes *a) {
   const int x = LX, y = 140, w = LW, h = 42;
-  fill(x, y, w, h, CAIXA);
-  contorno(x, y, w, h, 1, BORDA);
+  caixa(x, y, w, h, 1, BORDA, CAIXA);
   int tx = x + 8, l1 = y + 6, l2 = y + 17, l3 = y + 28;
   switch (a->linha) {
   case AJUSTE_VIDEO:
@@ -317,12 +326,11 @@ static void painel(const Textos *t, const Ajustes *a) {
 }
 
 void kit_ajustes(uint32_t *destino, const unsigned char *letras, const Ajustes *a, int frame) {
-  px = destino;
-  fonte = letras;
+  inicia(destino, letras);
   const Textos *t = &kTextos[a->idioma == 1];
   fundo(frame);
   texto_sombra(17, t->titulo, DOURADO, 2);
-  fill(W / 2 - 80, 35, 160, 1, 0xC8962E);
+  fill(W / 2 - 80, 35, 160, 1, MOLDURA);
   for (int l = 0; l < 4; l++) linha_ajuste(t, a, l, frame);
   botao_jogar(t, a, frame);
   painel(t, a);
@@ -351,16 +359,16 @@ static void texto_ate(int x, int y, const char *s, uint32_t rgb, int max) {
   char buf[96];
   size_t n = 0;
   const char *p = s;
-  int w = 0;
+  int w = 0, reserva = largura("..", 1) + 1;  /* fonte do PS2SDK: 12 */
   while (*p && n + 3 < sizeof(buf)) {
     const char *antes = p;
-    glifo(&p);
-    if (w + 6 > max - 12 && *p) {  /* nao cabe esta e o "..": corta aqui */
+    int anda = kit_tema_avanco(&p, 1);
+    if (w + anda > max - reserva && *p) {  /* nao cabe esta e o "..": corta aqui */
       buf[n++] = '.', buf[n++] = '.';
       break;
     }
     while (antes < p && n + 1 < sizeof(buf)) buf[n++] = *antes++;
-    w += 6;
+    w += anda;
   }
   buf[n] = '\0';
   texto(x, y, buf, rgb, 1);
@@ -376,18 +384,16 @@ static void seta_v(int cx, int y, int dir, uint32_t cor) {
 
 void kit_ajustes_trapacas(uint32_t *destino, const unsigned char *letras, const ListaTrapacas *l, int frame,
                       const uint32_t *cena) {
-  px = destino;
-  fonte = letras;
+  inicia(destino, letras);
   const bool en = l->idioma == 1;
   if (cena) {  /* o jogo parado atras, escurecido */
     for (int i = 0; i < W * H; i++) px[i] = (cena[i] >> 2) & 0x3F3F3Fu;
   } else {
     fundo(frame);
   }
-  fill(20, 8, W - 40, 190, CAIXA);
-  contorno(20, 8, W - 40, 190, 2, 0xC8962E);
+  caixa(20, 8, W - 40, 190, 2, MOLDURA, CAIXA);
   texto_sombra(15, en ? "CHEATS" : "TRAPAÇAS", DOURADO, 2);
-  fill(W / 2 - 60, 33, 120, 1, 0xC8962E);
+  fill(W / 2 - 60, 33, 120, 1, MOLDURA);
   const char *l1 = en ? (l->no_jogo ? "X: on/off  O: back to game" : "X: on/off  O: back")
                       : (l->no_jogo ? "X: liga/desliga  O: volta ao jogo" : "X: liga/desliga  O: volta");
   if (l->n <= 0) {
@@ -410,8 +416,8 @@ void kit_ajustes_trapacas(uint32_t *destino, const unsigned char *letras, const 
     int y = T_Y + i * T_PASSO;
     bool marcada = primeira + i == l->marcada;
     if (marcada) {
-      fill(28, y - 2, W - 56, 12, 0x2A2410);
-      contorno(28, y - 2, W - 56, 12, 1, DOURADO);
+      caixa(28, y - 2, W - 56, 12, 1, DOURADO, T->linha_marcada);
+      kit_tema_icone(px, W, H, 28 - T->icone_w - 2, y + 4 - T->icone_h / 2, frame);
     }
     contorno(34, y, 8, 8, 1, it->valida ? BRANCO : CINZA);
     if (it->ligada && it->valida) fill(36, y + 2, 4, 4, 0x60E060);
@@ -430,11 +436,10 @@ void kit_ajustes_trapacas(uint32_t *destino, const unsigned char *letras, const 
 
 void kit_ajustes_carregando(uint32_t *destino, const unsigned char *letras, const char *etapa, int passo,
                         int passos, int frame) {
-  px = destino;
-  fonte = letras;
+  inicia(destino, letras);
   fundo(frame);
   texto_sombra(64, jogo.titulo, DOURADO, 2);
-  fill(W / 2 - 100, 83, 200, 1, 0xC8962E);
+  fill(W / 2 - 100, 83, 200, 1, MOLDURA);
   texto_em(0, W, 90, "Port nativo para PlayStation 2", TEXTO);
   const int bx = 70, by = 124, bw = W - 140, bh = 6;
   fill(bx - 1, by - 1, bw + 2, bh + 2, BORDA);
@@ -449,8 +454,7 @@ void kit_ajustes_carregando(uint32_t *destino, const unsigned char *letras, cons
 void kit_ajustes_confirma(uint32_t *destino, const unsigned char *letras, int video, int idioma, int segundos,
                       int frame) {
   static const char *const videos[] = {"240p", "480p", "480i"};
-  px = destino;
-  fonte = letras;
+  inicia(destino, letras);
   fundo(frame);
   char linha[64];
   if (idioma == 1) {
@@ -464,7 +468,7 @@ void kit_ajustes_confirma(uint32_t *destino, const unsigned char *letras, int vi
     texto_em(0, W, 80, linha, BRANCO);
     texto_em(0, W, 92, "Sem resposta, volta para os ajustes.", TEXTO);
   }
-  fill(W / 2 - 80, 65, 160, 1, 0xC8962E);
+  fill(W / 2 - 80, 65, 160, 1, MOLDURA);
   snprintf(linha, sizeof(linha), "%d", segundos < 0 ? 0 : segundos % 100);
   int lw = largura(linha, 5);
   texto((W - lw) / 2 + 1, 116, linha, 0x000001, 5);
@@ -475,11 +479,10 @@ void kit_ajustes_confirma(uint32_t *destino, const unsigned char *letras, int vi
 
 void kit_ajustes_erro(uint32_t *destino, const unsigned char *letras, const char *titulo, const char *const *linhas,
                       int n, int frame) {
-  px = destino;
-  fonte = letras;
+  inicia(destino, letras);
   fundo(frame);
   texto_sombra(40, titulo ? titulo : "ERRO", LARANJA, 2);
-  fill(W / 2 - 100, 59, 200, 1, 0xC8962E);
+  fill(W / 2 - 100, 59, 200, 1, MOLDURA);
   if (n > 6) n = 6;
   for (int i = 0; linhas && i < n; i++)
     if (linhas[i]) texto_em(0, W, 74 + i * 14, linhas[i], i ? TEXTO : BRANCO);
@@ -502,3 +505,6 @@ void kit_ajustes_erro_disco(uint32_t *destino, const unsigned char *letras, int 
   };
   kit_ajustes_erro(destino, letras, en ? "GAME NOT FOUND" : "JOGO NÃO ENCONTRADO", linhas, detalhe ? 5 : 4, frame);
 }
+
+/* 0.21.0: o desenho do tema (kit_tema_*) vai junto no kit_ajustes.o; ver o começo de tema_desenho.h */
+#include "tema_desenho.h"
