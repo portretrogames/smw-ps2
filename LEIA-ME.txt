@@ -1,5 +1,5 @@
 SUPER MARIO WORLD PARA PLAYSTATION 2
-Retrogames Patos de Minas | v0.17 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
+Retrogames Patos de Minas | v0.18 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
 
 O QUE VOCÊ PRECISA
 
@@ -49,7 +49,9 @@ Ao abrir, a tela mostra por 3 segundos onde o progresso será gravado
 
 CONTROLE
 
-Direcional       mover e navegar
+Direcional       mover e navegar (desde a v0.18, também o analógico
+                 esquerdo, em 8 direções; o controle entra sozinho no
+                 modo analógico, e o botão ANALOG continua desligando)
 Cruz (X)         pular e confirmar
 Quadrado         correr e carregar objetos
 Círculo          salto giratório
@@ -366,6 +368,24 @@ gráficos, mapas e sons vêm da cópia americana de SNES fornecida por
 você. O carregador confere o CRC32 B19ED489 e aceita cabeçalho de
 copiador de 512 bytes. Se houver um arquivo inválido na pasta, o jogo
 continua procurando os outros nomes antes de mostrar o erro.
+
+Mudanças da v0.18 (beta):
+- A vinheta da Retrogames ganhou a logomarca da loja em 3D no lugar do
+  cubo dourado, a mesma dos outros ports da Retrogames.
+- Som: cada nota começa como no SNES. Antes ela começava com um pequeno
+  atraso, diferente a cada vez, e duas vozes tocando a mesma nota podiam
+  se cancelar e quase sumir.
+- Som: o módulo de som do PS2 (audsrv) passou a ser o do kit comum dos
+  ports da Retrogames, com correções que vieram dos outros ports: quando
+  o jogo atrasa, toca silêncio em vez de repetir som velho da fila, e o
+  trecho que passa do fim da fila é lido inteiro.
+- O analógico esquerdo também move o Mario e navega nos menus, em 8
+  direções, além do direcional.
+- Em teste (começam desligados e não ficam gravados): o desenho pelo GS
+  (L2 + R2 + L1) e as 60 imagens por segundo (L2 + R2 + R1). Veja VÍDEO
+  E DESEMPENHO.
+- Corrigido: um aviso grande da tela ("16:9 SO NO 480P", "POSICAO ...")
+  podia aparecer de novo depois de fechar a lista de trapaças.
 
 Mudanças da v0.17 (beta):
 - Em português, também as palavras grandes: VAMOS, MARIO! (e VAMOS,
@@ -688,7 +708,7 @@ pelo seu caminho e execute em um terminal Bash, na pasta extraída:
   make -C Fonte -j4
 
 O resultado fica em APPS/SMW/SMW.ELF. O módulo de som (audsrv) é
-compilado da pasta Fonte/audsrv junto com o resto. Para gerar a ISO, coloque a sua
+compilado da pasta kit/iop/audsrv junto com o resto. Para gerar a ISO, coloque a sua
 cópia em APPS/SMW/Super Mario World (USA).zip e use Python 3.8 ou
 superior com pycdlib instalado:
 

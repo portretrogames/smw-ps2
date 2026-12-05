@@ -39,6 +39,7 @@ typedef struct DspChannel {
   // keyon/off
   bool keyOn;
   bool keyOff;
+  bool konPula; // port SMW PS2: depois do KON, o 1º ciclo lê a amostra 0 sem somar o pitch (dsp.c)
   // output
   int16_t sampleOut; // final sample, to be multiplied by channel volume
   int8_t volumeL;

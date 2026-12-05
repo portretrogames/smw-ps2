@@ -67,8 +67,9 @@ void formato_trapacas(uint32_t *px, const unsigned char *fonte, const ListaTrapa
 
 /* Abertura (intro.c). A vinheta da Retrogames (v0.15: no tema das outras
    telas, com a cena do jogo atras e a caixa preta de borda dupla): quadro =
-   quadros desde o comeco dela; particulas em espiral formam o cubo dourado
-   em FORMATO_VINHETA_TRAVA quadros, e entram os textos. */
+   quadros desde o comeco dela; particulas em espiral formam a logomarca 3D
+   (v0.18, kit/logo3d.h; antes o cubo dourado) em FORMATO_VINHETA_TRAVA
+   quadros, e entram os textos. */
 enum { FORMATO_VINHETA_TRAVA = 90 };
 void formato_vinheta(uint32_t *px, const unsigned char *fonte, int quadro, const uint32_t *fundo);
 

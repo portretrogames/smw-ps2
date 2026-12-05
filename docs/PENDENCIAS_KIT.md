@@ -4,6 +4,13 @@ Cada item é do agente deste port: um por vez, com teste na bancada.
 
 ## Testes na bancada: modos de vídeo padrão (kit 0.17.0, 04/12/2026)
 
+**Feito na v0.18 (04/12/2026).** O Mario passou a ter a cópia do kit (`kit/`, `sincronizar.sh --sem-ps1`; a camada
+própria continua). ELF de teste: `KIT_TESTE_VIDEO=<n> make -C Fonte` → `Fonte/build/teste_video_<n>/SMW.ELF`
+(`kit_teste_video` no `main.c`: sem AJUSTES, sem confirmar, sem gravar o SMW.OPT, log "Teste de video: <nome>";
+no 3 o 240p sai em 480i FIELD). Script: `testes/bancada_video.sh` (compila ou usa `ELFS=<pasta>`, roda pelo
+`testes/rodar_port_ps2.sh` com `KIT_SEM_FOTO` no 240p, confere log, medidor e fotos). Os quatro modos passaram no
+PS2 da bancada (`matriz_video.sh -m "480p43 480p169 480i43 240p43"`; o 240p por último por causa da captura).
+
 **Decisão do Guilherme para todos os ports:** o teste na bancada roda em
 - **480p 4:3** e **480p 16:9**, com fotos;
 - **240p 4:3**, conferido **só pelo log** (quadros/s, VRAM, erros), porque a captura UGREEN não sincroniza 240p;

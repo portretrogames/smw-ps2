@@ -2,7 +2,20 @@
 
 Origem: estudos e testes de 04/12, que ficaram no kit 0.16.0 como ferramentas de PC (`ps2-port-kit/snes/testes/`).
 Relatórios: `Playstation 2/_ESTUDO/estudos/teste-som-snes-2026-12-04.md` e `teste-melhorias-snes-2026-12-04.md`.
-**Quem faz: o agente do Mario**, um item por vez, com teste na bancada. Nada disto foi aplicado no port.
+**Quem faz: o agente do Mario**, um item por vez, com teste na bancada.
+
+**Situação (v0.18, 04/12/2026, pedido do Guilherme: "verifica as novidades e atualizações do kit e atualiza"):**
+- **1 (KON): feito.** `dsp.c`/`dsp.h` como abaixo (campo `konPula`, zerado no `dsp_reset`). `roda_teste_som.sh`
+  com o `dsp.c` antigo e o novo (pastas de trabalho `~/PROJETOS/_TESTES/snes-smw-antes` e `snes-smw-v018`): o novo
+  dá exatamente os números da versão `_kon` (músicas 1–6 contra o driver original: nota de espectro 9,4 / 3,8 /
+  10,5 / 6,1 / 9,8 / 13,0 dB, antes 8,9 / 3,8 / 9,0 / 4,5 / 7,6 / 8,8; duas vozes iguais 58,8 dB, antes 0,2). O
+  percurso passou de 1594 para 1596 passos com som (a imagem, CRC d1ac4ce4, igual). Bancada: som gravado da placa.
+- **2 (stick): feito.** `read_pad` (`Fonte/ps2/main.c`) pede o modo analógico (DualShock, sem trava) uma vez por
+  conexão, como o `kit_controle_ler`, e usa `kit_controle_stick_8dir` (64/48) + `kit_controle_cancela_opostos`
+  do `kit/controle.h`. Bancada: "modo analogico pedido" nas duas portas e o stick para a direita (`ps2ctl analog`)
+  levou o Mario para fora da Casa do Yoshi, até o mapa.
+- **3 e 4: nada a fazer no Mario** (como abaixo).
+- **5 (VRAM): feito.** `testes/vram_declaracao.py` no `check.sh`; os modos medidos na bancada batem com o modelo.
 
 ## 1. Som: KON não zera a fase da nota (`Fonte/engine/src/snes/dsp.c`) — prioridade
 

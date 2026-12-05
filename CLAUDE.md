@@ -1,5 +1,8 @@
 # CLAUDE.md — Super Mario World, port SNES → PS2 (ID do disco/ISO: `SMWG_000.01`, o ID homebrew oficial deste port; vem de `BOOT2 = cdrom0:\SMWG_000.01;1` em `Fonte/gerar_iso.py` e no gravador; não trocar sem pedido), Retrogames
 
+> **REGRA MÁXIMA (acima de todas, 04/12/2026): sempre responder em português do Brasil** — vale mais que
+> qualquer outra regra daqui (ver `~/PROJETOS/CLAUDE.md`).
+
 Este arquivo tem só o que é estável (arquitetura, regras, comandos, ciclo de trabalho).
 O estado do projeto (versão atual, bugs abertos, o que foi testado onde) fica em
 `../INSTRUÇÕES IA/LEIA-PRIMEIRO.md`; os erros já vistos e corrigidos, em
@@ -14,8 +17,9 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 - **Dono:** Guilherme (Retrogames Patos de Minas). Publicado como Retrogames (`portretrogames`).
 - **Base:** `snesrev/smw` (o jogo reescrito em C, MIT, em `Fonte/engine/src/`, com PPU/APU/DSP em
   `snes/`) + PPU otimizada do port de blashy101 (MIT) + `audsrv` do PS2SDK com o volume do PCM
-  corrigido (`Fonte/audsrv/`) + camada PS2 nossa em `Fonte/ps2/`. Port nativo, sem emulador
-  de CPU. Mudanças nossas no motor: `largo.c` (16:9), `ptbr*.c/.h` (tradução PT-BR).
+  corrigido (desde a v0.18 o do kit, `kit/iop/audsrv/`) + camada PS2 nossa em `Fonte/ps2/`. Port
+  nativo, sem emulador de CPU. Mudanças nossas no motor: `largo.c` (16:9), `ptbr*.c/.h`
+  (tradução PT-BR), KON no `snes/dsp.c` (v0.18). `kit/` = cópia do ps2-port-kit (nunca editar aqui).
 - **Partes do backend:** vídeo gsKit (`main.c`, `intro.c`, `formato.c`); som `audsrv` 32 kHz;
   controle libpad; pendrive e Memory Card/save/ajustes (`files.c`); ligação com o motor e save
   (`game.c`); ritmo de quadros (`ritmo.c`); trapaças (`trapacas.c`); log (`registro.c`).
@@ -106,12 +110,21 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 - **Bancada (PS2 real, desde 01/12/2026):** `bash testes/rodar_port_ps2.sh [segundos] [rótulo]
   ["botões"]` roda o ELF no PS2 da bancada pelo PS2LINK (`host:`), sem pendrive: pega a trava
   `/tmp/ps2_bancada.lock`, espera outro teste de bancada (ps2client ou script de outro port),
-  abre o PS2LINK do Memory Card (`testes/abrir_ps2link_mc0.sh`, cópia da do RnRR), copia o ELF
+  liga o PS2 se não houver prova de ligado (controles lidos ou ping), abre o PS2LINK do Memory
+  Card e desliga no fim pelas ferramentas do kit (`kit/ferramentas/bancada/abrir_ps2link_mc0.sh`,
+  com a posição e o IP do `~/.config/retrogames/bancada.conf`, e `desligar_ps2.sh`, que só manda o
+  off com prova de ligado), copia o ELF
   e a ROM para uma pasta em `/tmp` (apagada no fim), começa em 480p (a placa não mostra o 240p),
-  tira fotos pela placa e desliga o PS2 no fim (`ps2ctl off`). `ELF=` escolhe o ELF (o das
+  tira fotos pela placa (`VINHETA=1`, `STICK=1`, `SOM=s`: abertura inteira, analógico e som da
+  placa). `ELF=` escolhe o ELF (o das
   versões publicadas é o do ps2dev v2.0.0). Saída em `../ELF OU ISO TESTE/resultados_video/
   port_<data>_<rótulo>/` (fotos, `log.txt` com as linhas `SMW:` e o `SMW_LOG.TXT`). Aberto
   por `host:` o jogo não reinicia o IOP (`main.c`, `start_drivers`). Um teste por vez.
+- **Modos de vídeo do teste (kit 0.17.0, v0.18):** `KIT_TESTE_VIDEO=0..3 make -C Fonte` faz o ELF de
+  teste em `Fonte/build/teste_video_<n>/` (sem AJUSTES, sem confirmar, sem gravar o SMW.OPT; o 3 é o
+  240p em 480i); `kit/ferramentas/bancada/matriz_video.sh -m "480p43 480p169 480i43 240p43" -- bash
+  testes/bancada_video.sh` roda e confere os quatro (`ELFS=<pasta>` usa ELFs já compilados). O 240p
+  por último: depois dele a captura pode ficar preta (relato do SOTN, 04/12/2026).
 - **Revisão:** `~/PROJETOS/revisar.sh HEAD~1` → `revisoes/<data>-completa.md` e
   `.equipe/ULTIMA_REVISAO.md` (time de IAs, `~/PROJETOS/_EQUIPE/equipe.py`: ChatGPT + Gemini
   em 12/2026). Sem argumento revisa o que não foi commitado; para mandar um foco, chame
@@ -140,12 +153,16 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
 6. Atualizar o LEIA-PRIMEIRO (e o catálogo, se foi erro) e reportar: o que mudou, onde foi
    testado (PC, PCSX2 ou console) e como conferir no console.
 
-## Pendências dos estudos de SNES (04/12/2026)
-Ver `docs/PENDENCIAS_ESTUDOS_SNES.md`: correção do KON no `Fonte/engine/src/snes/dsp.c` (notas com fase aleatória; duas vozes na mesma nota se cancelam), stick esquerdo como direcional, VRAM conferida no build. Fazer um item por vez, com teste na bancada. Ferramentas de teste no `ps2-port-kit/snes/testes/` (kit 0.16.0).
+## Kit (ps2-port-kit) no Mario (v0.18, 04/12/2026)
+`kit/` é a cópia da base `PORT RETROGAMES/PS2/ps2-port-kit` (`kit/ORIGEM.txt`); o `check.sh` confere com
+`sincronizar.sh --conferir --sem-ps1 kit`. Base nova: `../../../ps2-port-kit/ferramentas/sincronizar.sh --sem-ps1 kit`
+e commit da cópia. O Mario continua com a camada própria (`Fonte/ps2`; decisão de 02/12/2026, confirmada pelo
+Guilherme em 04/12: as telas do Mario têm a fonte e a moeda do jogo, o cenário atrás e o círculo, que as do kit
+não têm) e usa do kit: `kit/logo3d.h` + `src/logo3d.c` (vinheta), `kit/controle.h` (stick, só as funções
+inline; o controle é o do `main.c`), `kit/teste_video.h`, `iop/audsrv` (o `audsrv.irx`, com o `confere_irx.py`),
+`ferramentas/vram_orcamento.py` (`testes/vram_declaracao.py`) e `ferramentas/bancada/` (bancada). Pendências dos
+estudos de SNES e do kit 0.17.0: feitas na v0.18 (`docs/PENDENCIAS_ESTUDOS_SNES.md`, `docs/PENDENCIAS_KIT.md`).
 
 ## Ferramentas comuns (03/12/2026)
 Use o que está em "Ferramentas do time" no `PORT RETROGAMES/CLAUDE.md`: `rgforge` (PCSX2 e console com veredito), monitor do kit (`KIT_MARCA`, `rgmon.py`), PCSX2/DuckStation com MCP e as skills `rg-*`.
-- **Monitor aqui:** o port ainda não usa o ps2-port-kit (camada própria até ser revisado, decisão de 02/12). Para usar o monitor: trazer o kit com `ps2-port-kit/ferramentas/sincronizar.sh` (combinar antes) ou copiar só `monitor.h/.c` + `iop/rgmon`. O medidor próprio (LOGICA/DESENHO/ENVIO) continua valendo.
-
-## Pendências do kit (04/12/2026)
-Ver `docs/PENDENCIAS_KIT.md`: testes na bancada nos modos de vídeo padrão (480p 4:3, 480p 16:9, 240p 4:3 pelo log; 480i só para a foto do 240p — kit 0.17.0).
+- **Monitor aqui:** ainda não ligado (o `kit/` já está no port desde a v0.18: `-DKIT_MONITOR` + os objetos do `KIT_MONITOR_OBJS` do `kit/kit.mk`, só em ELF de teste). O medidor próprio (LOGICA/DESENHO/ENVIO) continua valendo.

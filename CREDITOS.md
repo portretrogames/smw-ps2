@@ -55,7 +55,9 @@ As letras acentuadas das telas da abertura no PS2 (carregando, AJUSTES) vêm da 
   Emotion Engine e o IOP.
 - **[PS2SDK](https://github.com/ps2dev/ps2sdk)** — o kernel e os drivers usados pelo port (USB,
   controle, Memory Card, `audsrv`) e a fonte 8x8 da abertura. O `audsrv` vai em código-fonte em
-  `Fonte/audsrv/` (LGPL-2), com uma mudança no volume.
+  `kit/iop/audsrv/` (LGPL-2; até a v0.17 em `Fonte/audsrv/`), com a mudança no volume e as correções do kit.
+- **ps2-port-kit** (Retrogames) — o kit comum dos ports da Retrogames, em `kit/` desde a v0.18: a logomarca 3D
+  da vinheta, o analógico como direcional, o `audsrv` e as ferramentas de teste (licença no `kit/README.md`).
 - **[gsKit](https://github.com/ps2dev/gsKit)** — biblioteca gráfica do GS.
 - **[zlib](https://zlib.net)**, **MiniZip** e **[FatFs](http://elm-chan.org/fsw/ff/)** — leitura do
   ZIP do jogo e do pendrive. As licenças de todos os componentes estão em [Licencas/](Licencas/).

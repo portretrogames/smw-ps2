@@ -95,6 +95,7 @@ void dsp_reset(Dsp* dsp) {
     dsp->channel[i].gain = 0;
     dsp->channel[i].keyOn = false;
     dsp->channel[i].keyOff = false;
+    dsp->channel[i].konPula = false;
     dsp->channel[i].sampleOut = 0;
     dsp->channel[i].volumeL = 0;
     dsp->channel[i].volumeR = 0;
@@ -231,6 +232,7 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
     if(pitch > 0x3fff) pitch = 0x3fff;
   }
   int newCounter = dsp->channel[ch].pitchCounter + pitch;
+  if(dsp->channel[ch].konPula) { dsp->channel[ch].konPula = false; newCounter = dsp->channel[ch].pitchCounter; }
   if(newCounter > 0xffff) {
     // next sample
     dsp_decodeBrr(dsp, ch);
@@ -494,6 +496,13 @@ void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val) {
           memset(dsp->channel[ch].decodeBuffer, 0, sizeof(dsp->channel[ch].decodeBuffer));
           dsp->channel[ch].gain = 0;
           dsp->channel[ch].adsrState = dsp->channel[ch].useGain ? 3 : 0;
+          /* Port SMW PS2 (04/12/2026, estudos de SNES do ps2-port-kit 0.16.0): como no hardware, a nota
+             começa na amostra 0 do BRR com a fase zerada. Antes o 1º bloco só era decodificado quando o
+             pitchCounter (que o KON não zerava) estourava: atraso de 0 a 15 amostras e fase aleatória, e
+             duas vozes na mesma nota se cancelavam (-22 dB contra o SPC_DSP do blargg; 58,8 dB com isto). */
+          dsp_decodeBrr(dsp, ch);                  /* 1º bloco já na hora */
+          dsp->channel[ch].pitchCounter = 0x0fff;  /* 1ª leitura = amostra 0, peso quase todo nela */
+          dsp->channel[ch].konPula = true;         /* o próximo ciclo não soma o pitch */
         }
 #endif
       }

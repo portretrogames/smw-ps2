@@ -6,6 +6,8 @@
 #include "ritmo.h"
 #include "trapacas.h"
 #include "src/ptbr.h"
+#include "kit/controle.h" /* kit 0.15.0: stick como direcional (só as funções inline; o controle é o daqui) */
+#include "kit/teste_video.h" /* kit 0.17.0: modos de vídeo do teste na bancada (só no ELF de teste) */
 #include <audsrv.h>
 #include <debug.h>
 #include <dmaKit.h>
@@ -23,7 +25,7 @@
 #include <timer.h>
 #include <unistd.h>
 
-#define SMW_VERSAO "0.17"
+#define SMW_VERSAO "0.18"
 
 #define DECLARE_DRIVER(n) extern unsigned char n##_irx[]; extern unsigned int size_##n##_irx
 DECLARE_DRIVER(bdm);
@@ -216,15 +218,52 @@ static void log_console(void) {
   smw_log("Console: ROMVER %s", ver[0] ? ver : "(nao foi lido)");
 }
 
+/* Left stick as the D-pad (04/12/2026, as kit_controle_ler of the ps2-port-kit 0.3.3/0.15.0, used by
+   the Rock n' Roll Racing): a DualShock is put in analog mode, unlocked (the ANALOG button still turns it
+   off), once per connection; padSetMainMode is asynchronous, so only with the pad stable and no request
+   running. A pad without DualShock mode stays digital. */
+static bool modo_pedido[2];
+static int modo_tentativas[2];
+static kit_stick_estado stick[2];
+
+static void pedir_analogico(int port) {
+  if (modo_pedido[port] || padGetReqState(port, 0) == PAD_RSTAT_BUSY) return;
+  int n = padInfoMode(port, 0, PAD_MODETABLE, -1);
+  for (int i = 0; i < n; ++i)
+    if (padInfoMode(port, 0, PAD_MODETABLE, i) == PAD_TYPE_DUALSHOCK) {
+      if (padInfoMode(port, 0, PAD_MODECURID, 0) == PAD_TYPE_DUALSHOCK) break;
+      if (padSetMainMode(port, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_UNLOCK) == 1) {
+        smw_log("Controle: porta %d: modo analogico pedido", port + 1);
+        break;
+      }
+      if (++modo_tentativas[port] < 3) return;  /* refused: try again, up to 3 times */
+      smw_log("Controle: porta %d: modo analogico recusado", port + 1);
+      break;
+    }
+  modo_pedido[port] = true;  /* asked, already analog, refused 3 times or no DualShock mode */
+}
+
 /* The input word uses SNES serial order, bit 0 = B and bit 11 = R. */
 static uint16_t read_pad(int port, unsigned *connected, uint16_t *raw) {
   if (!pad_open[port]) return 0;
   int state = padGetState(port, 0);
+  /* another pad later: ask its mode again (EXECCMD is the mode request itself) */
+  if (state == PAD_STATE_DISCONN || state == PAD_STATE_FINDPAD || state == PAD_STATE_ERROR) {
+    modo_pedido[port] = false;
+    modo_tentativas[port] = 0;
+    stick[port].fora = 0;
+  }
   if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1) return 0;
+  if (state == PAD_STATE_STABLE) pedir_analogico(port);
   struct padButtonStatus pad;
   if (padRead(port, 0, &pad) <= 0) return 0;
   *connected |= 1u << port;
   uint16_t held = (uint16_t)~pad.btns;
+  /* 8 directions, round dead zone with hysteresis (in at 64, out below 48, the RnRR values); opposite
+     directions held together (D-pad + stick) cancel, as the SNES pad never sends them */
+  kit_controle_estado e = {.conectado = 1, .analogico = (pad.mode >> 4) == 0x7u,
+                           .lx = pad.ljoy_h, .ly = pad.ljoy_v};
+  held = kit_controle_cancela_opostos((uint16_t)(held | kit_controle_stick_8dir(&e, &stick[port], 64, 48)));
   if (raw) *raw = held;
   static const uint16_t mapping[12] = {PAD_CROSS, PAD_SQUARE, PAD_SELECT, PAD_START,
        PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CIRCLE, PAD_TRIANGLE, PAD_L1, PAD_R1};
@@ -288,10 +327,13 @@ extern unsigned char msx[];  /* PS2SDK libdebug 8x8 font */
    compat: the old widths (512, or 640 in 480p) for a TV that does not show
    1280. */
 enum { VIDEO_AJUSTES = 100 };
+/* ELF de teste (kit/teste_video.h, -DKIT_TESTE_VIDEO=3): o 240p sai em 480i (FIELD, cada linha nos dois
+   campos, como a tela AJUSTES), só para a captura da bancada fotografar o que o 240p desenha. */
+static bool teste_entrelacado;
 
 static const char *nome_video(int modo) {
   switch (modo) {
-  case SMW_VIDEO_240P: return "240p";
+  case SMW_VIDEO_240P: return teste_entrelacado ? "480i (teste)" : "240p";
   case SMW_VIDEO_480P: return "480p";
   case VIDEO_AJUSTES: return "AJUSTES (480i)";
   default: return "?";
@@ -352,7 +394,7 @@ static void video_abre(int modo, bool compat) {
     gs->Mode = GS_MODE_NTSC;
     /* The settings screen: 480i in FIELD mode with 224 lines (every line in
        both fields), which every TV shows. */
-    bool entrelacado = modo == VIDEO_AJUSTES;
+    bool entrelacado = modo == VIDEO_AJUSTES || teste_entrelacado;
     gs->Interlace = entrelacado ? GS_INTERLACED : GS_NONINTERLACED;
     gs->Field = entrelacado ? GS_FIELD : GS_FRAME;
     gs->Width = modo == VIDEO_AJUSTES || compat ? 512 : 1280;
@@ -394,6 +436,8 @@ static void video_abre(int modo, bool compat) {
   smw_log("GS: %s, quadro %dx%d de %d bits, MAGH %d MAGV %d, DW %d DH %d, inicio X %d Y %d, deslocamento %+d %+d",
           nome_video(modo), gs->Width, gs->Height, gs->PSM == GS_PSM_CT16 ? 16 : 32,
           gs->MagH, gs->MagV, gs->DW, gs->DH, gs->StartX, gs->StartY, gs->StartXOffset, gs->StartYOffset);
+  /* v0.18: para o testes/vram_declaracao.py (kit/ferramentas/vram_orcamento.py) conferir o modelo */
+  smw_log("VRAM do gsKit ate %lx (%s)", (unsigned long)gs->CurrentPointer, nome_video(modo));
 }
 
 /* Menus (carregando, AJUSTES, "A IMAGEM APARECEU?"): the IOP side of
@@ -746,7 +790,8 @@ static uint16_t video_hotkeys(uint16_t game, uint16_t raw, uint16_t *previous) {
   } else if (pressed & PAD_CROSS) {
     set_aspect(!video.wide);
     opcoes.tela = video.wide;
-    smw_options_changed(&opcoes);  /* fica gravado junto com o proximo save */
+    /* fica gravado junto com o proximo save; no ELF de teste dos modos de video, nunca (revisao) */
+    if (!KIT_TESTE_VIDEO_ATIVO) smw_options_changed(&opcoes);
     smw_log("L2+R2+X: tela %s", video.wide ? "16:9" : "4:3");
   }
   if (pressed & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)) {
@@ -759,7 +804,7 @@ static uint16_t video_hotkeys(uint16_t game, uint16_t raw, uint16_t *previous) {
     if (x != opcoes.pos_x || y != opcoes.pos_y) {
       opcoes.pos_x = x, opcoes.pos_y = y;
       muda_posicao(x, y);
-      smw_options_changed(&opcoes);  /* fica gravado junto com o proximo save */
+      if (!KIT_TESTE_VIDEO_ATIVO) smw_options_changed(&opcoes);  /* idem */
       smw_log("L2+R2+setas: posicao %+d %+d", x, y);
     }
   }
@@ -1171,7 +1216,19 @@ int main(int argc, char **argv) {
   else snprintf(situacao, sizeof(situacao), "Save: %s", lugar);
   const char *aviso = NULL;
   bool contagem = conhecido;
-  for (;;) {
+  /* ELF de teste da bancada (kit 0.17.0, -DKIT_TESTE_VIDEO): o modo do teste no lugar das escolhas, sem a
+     tela AJUSTES, sem perguntar se a imagem apareceu e sem gravar o SMW.OPT (o save da bancada fica). */
+  int tv_video = opcoes.video, tv_tela = opcoes.tela, tv_entrelacado = 0;
+  const bool teste_video = kit_teste_video(&tv_video, &tv_tela, &tv_entrelacado) != 0;
+#if KIT_TESTE_VIDEO_ATIVO
+  opcoes.video = tv_video, opcoes.tela = tv_tela, opcoes.compat = 0;
+  teste_entrelacado = tv_entrelacado != 0;
+  smw_log("Teste de video: %s (ELF de teste; sem confirmar e sem gravar os ajustes)",
+          kit_teste_video_nome(KIT_TESTE_VIDEO));
+  smw_log("AJUSTES: pulado no teste de video");
+  video_abre(opcoes.video, false);
+#endif
+  while (!teste_video) {
     bool sozinho = tela_ajustes(&opcoes, contagem, aviso, situacao);
     texto_opcoes(&opcoes, msg, sizeof(msg));
     smw_log("AJUSTES: %s (%s)", msg, sozinho ? "contagem de 5 s" : "o jogador escolheu");
@@ -1210,7 +1267,9 @@ int main(int argc, char **argv) {
   }
   smw_log("Video em uso: %s com %d pontos por linha%s", nome_video(opcoes.video), gs->Width,
           opcoes.compat == 1 ? " (largura antiga: saida=512 no SMW.OPT)" : "");
-  if (!conhecido || !mesmas_opcoes(&opcoes, &inicio))
+  if (teste_video)
+    smw_log("SMW.OPT: nao gravado (teste de video)");
+  else if (!conhecido || !mesmas_opcoes(&opcoes, &inicio))
     smw_log("SMW.OPT: %s", smw_save_options(&opcoes) ? "gravado" : "nao gravado (sem lugar para salvar)");
   else
     smw_log("SMW.OPT: sem mudanca");
@@ -1224,6 +1283,7 @@ int main(int argc, char **argv) {
 
   smw_intro(gs, video.p480, sound, SMW_VERSAO, fundo_vinheta, fundo_titulo, fundo_apoio);
   set_aspect(tela_larga(&opcoes));
+  smw_log("Tela em uso: %s", video.wide ? "16:9" : "4:3");  /* v0.18: o testes/bancada_video.sh confere */
   const uint32_t field = measure_field();
   smw_log("Jogo comecou.");
   smw_log_fixa();

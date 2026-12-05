@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Criador @@TITULO@@ PS2 · Retrogames</title>
+<!-- Criador comum dos ports (ps2-port-kit/ferramentas/criador, kit 0.13.0). Montado por montar_criador.py. -->
+<style>
+  :root{--bg:#0a0606;--panel:#170d0c;--panel2:#211211;--line:#3b211d;--gold:#e8b84a;--gold2:#ffd56b;--red:#d8442f;--text:#efe8e6;--mut:#b39f9b;--ok:#69d38a;--warn:#f0b35a;--err:#ff7a66}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,"Segoe UI",Roboto,Arial,sans-serif;
+    background-image:radial-gradient(ellipse at 50% -10%,#3a120c 0,transparent 60%)}
+  a{color:var(--gold2)}
+  .wrap{max-width:860px;margin:0 auto;padding:36px 20px 60px}
+  header .tag{display:inline-block;border:1px solid var(--gold);color:var(--gold);padding:1px 10px;font:14px ui-monospace,Consolas,monospace;letter-spacing:1px}
+  h1{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:14px 0 8px}
+  h1 span{color:var(--gold)}
+  .lead{color:var(--mut);margin:0 0 28px}
+  .passo{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--gold);padding:22px 24px;margin-bottom:18px}
+  .passo.inativo{opacity:.45;pointer-events:none}
+  .passo h2{margin:0 0 6px;font-size:20px}
+  .passo h2 b{color:var(--gold);font-family:ui-monospace,Consolas,monospace;margin-right:8px}
+  .passo p{margin:6px 0;color:var(--mut)}
+  .solta{display:block;margin-top:14px;border:2px dashed var(--line);padding:26px;text-align:center;cursor:pointer;transition:.15s}
+  .solta:hover,.solta.sobre{border-color:var(--gold);background:rgba(232,184,74,.06)}
+  .solta strong{display:block;font-size:17px;margin-bottom:4px}
+  .solta small{color:var(--mut)}
+  input[type=file]{display:none}
+  .modos{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}
+  .modos label{display:block;border:1px solid var(--line);background:var(--panel2);padding:12px 14px;cursor:pointer}
+  .modos label:has(input:checked){border-color:var(--gold);background:rgba(232,184,74,.08)}
+  .modos b{display:block} .modos small{color:var(--mut)}
+  .modos input{margin-right:8px;accent-color:var(--gold)}
+  .btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
+  button.b{padding:12px 18px;font:600 16px system-ui,sans-serif;border:2px solid var(--gold);background:var(--gold);color:var(--bg);cursor:pointer}
+  button.b:hover{background:var(--gold2);border-color:var(--gold2)}
+  button.b.ghost{background:transparent;color:var(--gold)}
+  button.b:disabled{opacity:.5;cursor:default}
+  .barra{height:10px;background:var(--panel2);border:1px solid var(--line);margin-top:14px;display:none}
+  .barra i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--red),var(--gold))}
+  .estado{margin-top:10px;font-size:15px;min-height:1.4em;color:var(--mut)}
+  ul.res{list-style:none;margin:14px 0 0;padding:0}
+  ul.res li{padding:8px 0;border-bottom:1px dashed var(--line)}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .err{color:var(--err)}
+  .caixa{margin-top:14px;padding:12px 16px;border:1px solid rgba(232,184,74,.35);background:rgba(232,184,74,.07);font-size:15px}
+  .caixa.err{border-color:rgba(255,122,102,.5);background:rgba(255,122,102,.08);color:var(--text)}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;background:var(--panel2);border:1px solid var(--line);padding:1px 6px}
+  pre{background:#0d0707;border:1px solid var(--line);padding:12px 14px;font:14px/1.5 ui-monospace,Consolas,monospace;overflow:auto;margin:10px 0 0}
+  footer{color:var(--mut);font-size:13px;margin-top:30px;border-top:1px solid var(--line);padding-top:16px}
+  footer p{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="tag">RETROGAMES · PORT NATIVO · @@VERSAO@@</div>
+  <h1>Criador <span>@@TITULO@@ PS2</span></h1>
+  <p class="lead">Prepara o pendrive para jogar o port no PS2, usando a <b>sua</b> cópia de @@TITULO@@. Tudo acontece neste computador: nada é enviado para a internet.</p>
+</header>
+
+<section class="passo" id="p1">
+  <h2><b>1</b>Escolha a sua cópia do jogo</h2>
+  <p id="jogoTexto"></p>
+  <label class="solta" id="solta" for="arquivos">
+    <strong>Clique para escolher os arquivos</strong>
+    <small>ou arraste para cá</small>
+  </label>
+  <input type="file" id="arquivos" multiple>
+  <div class="barra" id="barra1"><i></i></div>
+  <div class="estado" id="estado1"></div>
+  <ul class="res" id="res"></ul>
+  <div id="msg1"></div>
+</section>
+
+<section class="passo inativo" id="p2">
+  <h2><b>2</b>Escolha o formato e grave</h2>
+  <div class="modos">
+    <label><input type="radio" name="modo" value="app" checked><b>Aplicativo (pasta APPS)</b>
+      <small>OPL, aba Aplicativos, ou o wLaunchELF. O jeito testado em todos os ports.</small></label>
+    <label><input type="radio" name="modo" value="iso"><b>ISO para o OPL</b>
+      <small>Aparece na lista de jogos do OPL (pasta <code>CD</code> ou <code>DVD</code> do pendrive).</small></label>
+    <label><input type="radio" name="modo" value="dois"><b>Os dois</b>
+      <small>Pasta APPS e ISO (usa o dobro de espaço).</small></label>
+  </div>
+  <p id="espaco"></p>
+  <div class="btns">
+    <button class="b" id="gravar" hidden>Gravar no pendrive</button>
+    <button class="b ghost" id="baixar">Baixar</button>
+  </div>
+  <p id="dicaGravar" hidden>Ao gravar, escolha a <b>raiz do pendrive</b> (a pasta principal dele) e permita que o navegador salve ali.</p>
+  <p id="semGravar" hidden>Este navegador não grava direto no pendrive (só o Chrome e o Edge no computador). Baixe e copie para a raiz do pendrive.</p>
+  <div class="barra" id="barra2"><i></i></div>
+  <div class="estado" id="estado2"></div>
+  <div id="msg2"></div>
+</section>
+
+<section class="passo inativo" id="p3">
+  <h2><b>3</b>Jogue no PS2</h2>
+  <div id="comoJogar"></div>
+  <p id="reportar"></p>
+</section>
+
+<footer>
+  <p>Port @@VERSAO@@ · ELF <span title="SHA-256">@@ELF_SHA_CURTO@@</span><span id="site"></span></p>
+  <p id="legal"></p>
+</footer>
+</div>
+
+<script id="elf" type="application/octet-stream">
+@@ELF_B64@@
+</script>
+<script>
+/*@@NUCLEO@@*/
+</script>
+<script>
+/*@@JOGO@@*/
+</script>
+<script>
+(() => {
+  'use strict';
+  const N = CriadorNucleo, J = JogoCriador;
+  const CFG = @@CFG_JSON@@;
+  const LEIA_ME = @@LEIAME_JSON@@;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const mb = (n) => (n / 1048576).toFixed(0) + ' MB';
+  let conferido = null, elf = null, ocupado = false, url = null;
+
+  /* textos do port (criador.json + jogo.js) */
+  $('jogoTexto').innerHTML = J.textoEscolha || '';
+  if (J.aceitar) $('arquivos').accept = J.aceitar;
+  if (CFG.site) $('site').innerHTML = ` · <a href="${esc(CFG.site)}">${esc(CFG.site.replace(/^https?:\/\//, ''))}</a>`;
+  $('legal').innerHTML = esc(CFG.aviso_legal || 'Este arquivo não contém o jogo: ele usa a sua cópia. Projeto de fãs, gratuito.');
+  if (CFG.issues) $('reportar').innerHTML = `Achou um erro? <a href="${esc(CFG.issues)}">Reporte aqui</a> com uma foto da tela.`;
+
+  function setOcupado(sim) {
+    ocupado = sim;
+    $('arquivos').disabled = sim;
+    $('gravar').disabled = sim || !conferido;
+    $('baixar').disabled = sim || !conferido;
+    document.querySelectorAll('input[name=modo]').forEach((r) => { r.disabled = sim; });
+    $('solta').style.opacity = sim ? '.5' : '';
+  }
+  function elfBytes() {
+    if (elf) return elf;
+    const b = atob($('elf').textContent.replace(/\s+/g, ''));
+    elf = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) elf[i] = b.charCodeAt(i);
+    return elf;
+  }
+  function barra(id, f) { const b = $(id); b.style.display = f === null ? 'none' : 'block'; if (f !== null) b.firstElementChild.style.width = (f * 100).toFixed(1) + '%'; }
+  function caixa(id, html, erro) { $(id).innerHTML = html ? `<div class="caixa${erro ? ' err' : ''}">${html}</div>` : ''; }
+  function ativa(id, sim) { $(id).classList.toggle('inativo', !sim); }
+  const modo = () => document.querySelector('input[name=modo]:checked').value;
+  const lista = (sel) => N.arquivosParaGravar({ cfg: CFG, modo: modo(), elf: elfBytes(), leiaMe: LEIA_ME, jogo: sel });
+
+  function mostraEspaco() {
+    if (!conferido) { $('espaco').textContent = ''; return; }
+    let total;
+    try { total = N.totalDaLista(lista(conferido)); } catch (e) { $('espaco').textContent = ''; return; }
+    $('espaco').innerHTML = `Pendrive em <b>FAT32</b> ou <b>exFAT</b>, com pelo menos <b>${mb(total * 1.05 + (4 << 20))}</b> livres.`;
+  }
+
+  function comoJogar(m) {
+    const isoItem = conferido && m !== 'app' ? lista(conferido).find((a) => a.blob) : null;
+    const pasta = N.pastaApp(CFG), iso = isoItem ? isoItem.caminho : N.caminhoIso(CFG, 0);
+    const app = `<p><b>Aplicativo:</b> no OPL, aba <b>Aplicativos → ${esc(CFG.title_cfg || CFG.titulo)}</b>. Ou, pelo wLaunchELF, <code>mass:/${esc(pasta + CFG.elf)}</code>.</p>`;
+    const isoT = `<p><b>ISO:</b> no OPL, lista de jogos do <b>USB</b>: <b>${esc(CFG.iso_nome)}</b> (<code>${esc(iso.split('/')[0])}/</code> do pendrive). Se não aparecer, atualize a lista no OPL (Menu → Atualizar).</p>`;
+    $('comoJogar').innerHTML = (m === 'iso' ? '' : app) + (m === 'app' ? '' : isoT);
+  }
+
+  async function escolher(arqs) {
+    if (ocupado || !arqs || !arqs.length) return;
+    setOcupado(true); conferido = null;
+    ativa('p2', false); ativa('p3', false); caixa('msg1', ''); caixa('msg2', ''); $('res').innerHTML = '';
+    $('estado1').textContent = 'Lendo...'; barra('barra1', 0);
+    try {
+      const r = await J.conferir([...arqs], (t, f) => { $('estado1').textContent = t + '...'; barra('barra1', f); });
+      conferido = r;
+      $('res').innerHTML = (r.itens || []).map((i) => `<li class="${i.classe === 'warn' ? 'warn' : 'ok'}">${i.classe === 'warn' ? '⚠' : '✓'} ${i.html}</li>`).join('');
+      $('estado1').textContent = 'Pronto.'; barra('barra1', null);
+      ativa('p2', true); mostraEspaco();
+    } catch (e) {
+      barra('barra1', null); $('estado1').textContent = '';
+      caixa('msg1', J.explicaErro ? J.explicaErro(e, esc) : 'Não consegui ler os arquivos: ' + esc(e.message || e), true);
+    } finally { setOcupado(false); }
+  }
+
+  /* Grava a lista a partir da raiz escolhida. Escolheu a pasta APPS ou APPS/<PASTA> (só no modo
+     aplicativo): grava dentro dela. */
+  async function gravarNaPasta(raiz, itens) {
+    const nome = (raiz.name || '').toUpperCase();
+    let base = raiz, tira = '';
+    if (modo() === 'app' && nome === CFG.pasta) tira = N.pastaApp(CFG);
+    else if (modo() === 'app' && nome === 'APPS') tira = 'APPS/';
+    else if (nome === 'APPS' || nome === CFG.pasta || nome === 'CD' || nome === 'DVD')
+      throw Object.assign(new Error('raiz'), { raiz: true });
+    const total = N.totalDaLista(itens), PASSO = 16 << 20;
+    let feito = 0;
+    for (const a of itens) {
+      const partes = a.caminho.slice(tira.length).split('/');
+      const arq = partes.pop();
+      let pasta = base;
+      for (const p of partes) pasta = await pasta.getDirectoryHandle(p, { create: true });
+      $('estado2').textContent = 'Gravando ' + arq + '...';
+      const fh = await pasta.getFileHandle(arq, { create: true });
+      const w = await fh.createWritable();
+      try {
+        const blob = N.blobDoItem(a);
+        for (let i = 0; i < blob.size; i += PASSO) {
+          const parte = blob.slice(i, i + PASSO);
+          await w.write(parte); feito += parte.size; barra('barra2', feito / total);
+        }
+        await w.close();
+      } catch (e) { try { await w.abort(); } catch (e2) { /* nada */ } throw e; }
+    }
+  }
+
+  async function gravar() {
+    if (ocupado || !conferido) return;
+    const sel = conferido, m = modo();
+    setOcupado(true);
+    try {
+      let raiz;
+      try { raiz = await window.showDirectoryPicker({ id: ('pd-' + CFG.pasta.toLowerCase()).slice(0, 32), mode: 'readwrite' }); }
+      catch (e) { if (e.name !== 'AbortError') caixa('msg2', 'O navegador não liberou a pasta: ' + esc(e.message), true); return; }
+      caixa('msg2', ''); barra('barra2', 0);
+      await gravarNaPasta(raiz, lista(sel));
+      $('estado2').textContent = 'Gravado.'; barra('barra2', null);
+      caixa('msg2', '✓ Tudo gravado. Use "Remover com segurança" antes de tirar o pendrive.');
+      comoJogar(m); ativa('p3', true);
+    } catch (e) {
+      barra('barra2', null); $('estado2').textContent = '';
+      const semEspaco = e.name === 'QuotaExceededError' || /space|espaço|quota/i.test(e.message || '');
+      caixa('msg2', e.raiz ? 'Escolha a <b>raiz do pendrive</b> (a pasta principal dele), não uma pasta de dentro.'
+        : semEspaco ? 'Faltou espaço no pendrive: libere espaço e grave de novo.'
+        : 'A gravação parou: ' + esc(e.message || e) + '. Confira se o pendrive está conectado e grave de novo.', true);
+    } finally { setOcupado(false); }
+  }
+
+  async function baixar() {
+    if (ocupado || !conferido) return;
+    const m = modo();
+    setOcupado(true);
+    try {
+      const itens = lista(conferido);
+      let blob, nome;
+      if (m === 'iso') { blob = itens[0].blob; nome = itens[0].caminho.split('/').pop(); }
+      else {
+        $('estado2').textContent = 'Montando o ZIP...'; barra('barra2', 0);
+        blob = await N.zipDaLista(itens, null, (f, t) => barra('barra2', f / t));
+        nome = (CFG.nome_arquivo || CFG.pasta) + '_PS2_pendrive.zip';
+        barra('barra2', null); $('estado2').textContent = '';
+      }
+      if (url) URL.revokeObjectURL(url);
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = nome;
+      document.body.appendChild(a); a.click(); a.remove();
+      caixa('msg2', m === 'iso'
+        ? `A ISO (${mb(blob.size)}) está sendo baixada. Copie para a pasta <code>${esc(itens[0].caminho.split('/')[0])}</code> na raiz do pendrive.`
+        : `O ZIP (${mb(blob.size)}) está sendo baixado. Extraia o conteúdo na <b>raiz do pendrive</b>.`);
+      comoJogar(m); ativa('p3', true);
+    } catch (e) {
+      barra('barra2', null); $('estado2').textContent = '';
+      caixa('msg2', 'Não consegui montar o arquivo: ' + esc(e.message || e), true);
+    } finally { setOcupado(false); }
+  }
+
+  $('arquivos').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; escolher(f); });
+  const solta = $('solta');
+  ['dragenter', 'dragover'].forEach((t) => solta.addEventListener(t, (e) => { e.preventDefault(); solta.classList.add('sobre'); }));
+  ['dragleave', 'drop'].forEach((t) => solta.addEventListener(t, (e) => { e.preventDefault(); solta.classList.remove('sobre'); }));
+  solta.addEventListener('drop', (e) => escolher(e.dataTransfer.files));
+  document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { mostraEspaco(); ativa('p3', false); }));
+  setOcupado(false);
+  if ('showDirectoryPicker' in window) { $('gravar').hidden = false; $('dicaGravar').hidden = false; }
+  else $('semGravar').hidden = false;
+  $('gravar').addEventListener('click', gravar);
+  $('baixar').addEventListener('click', baixar);
+  window.__criador = { escolher, lista: () => lista(conferido), estado: () => conferido, cfg: CFG };
+})();
+</script>
+</body>
+</html>

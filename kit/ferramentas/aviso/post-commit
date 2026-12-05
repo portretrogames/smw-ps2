@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Aviso no mural dos ports (PORT RETROGAMES/PS2/MURAL.md): a cada commit em
+# qualquer repositório dos ports (ou na base do kit), uma linha com data, projeto,
+# ramo, commit e assunto. Assim o agente (ou a pessoa) que abrir outro port já
+# vê o que mudou nos outros. Instalado por ferramentas/instalar_aviso.sh; não
+# interrompe o commit se algo falhar.
+MURAL="${PORTS_MURAL:-$HOME/PROJETOS/PORT RETROGAMES/PS2/MURAL.md}"
+[ -f "$MURAL" ] || exit 0
+topo=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+nome=$(basename "$topo")
+[ "$nome" = Codigo ] && nome=$(basename "$(dirname "$topo")")
+ramo=$(git branch --show-current 2>/dev/null)
+linha="- $(date "+%d/%m/%Y %H:%M") · **$nome** · \`${ramo:-?}\` · $(git log -1 --format="%h %s" | cut -c1-160)"
+# kit/ mudou neste commit de um port: é cópia da base (sincronização)
+if [ "$nome" != ps2-port-kit ] && git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null | grep -q "^kit/ORIGEM.txt$"; then
+    linha="$linha (kit: $(head -1 "$topo/kit/ORIGEM.txt" 2>/dev/null))"
+fi
+( flock -w 5 9 && printf "%s\n" "$linha" >> "$MURAL" ) 9>>"$MURAL.lock" 2>/dev/null
+exit 0

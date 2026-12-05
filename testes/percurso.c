@@ -111,7 +111,10 @@ int main(int argc, char **argv) {
   printf("%s: fase=0x%02x, x=%u, menor_y_no_salto=%u, passos_com_som=%u, CRC32=%08lx\n",
          argv[2], (unsigned)ow_level_number_lo, (unsigned)player_xpos,
          menor_y_no_salto, passos_com_som, crc_imagem);
+  /* passos_com_som: 1594 até a v0.17; 1596 desde a v0.18, com a correção do KON no dsp.c (a nota começa
+     na amostra 0 do BRR na hora do KON): só o dsp.c mudou no que este teste compila, e a imagem (CRC)
+     ficou igual */
   return misc_game_mode == 0x14 && ow_level_number_lo == 0x29 &&
-         player_xpos > 16 && menor_y_no_salto < 330 && passos_com_som == 1594 &&
+         player_xpos > 16 && menor_y_no_salto < 330 && passos_com_som == 1596 &&
          crc_imagem == 0xd1ac4ce4UL ? EXIT_SUCCESS : EXIT_FAILURE;
 }

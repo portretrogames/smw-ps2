@@ -1,5 +1,6 @@
 /* Abertura do port no PS2, a mesma do port de Yu-Gi-Oh!: uma vinheta propria
- * da Retrogames (particulas que formam um cubo dourado girando, com um acorde
+ * da Retrogames (particulas que formam a logomarca da Retrogames em 3D girando,
+ * kit/logo3d.h desde a v0.18; antes um cubo dourado; com um acorde
  * sintetizado aqui mesmo), o titulo do port e a tela "Apoie o projeto" com o
  * QR code do Pix.
  *
@@ -13,6 +14,8 @@
 #include "intro.h"
 #include "formato.h"
 #include "intro_qr.h"
+#include "registro.h"
+#include <timer.h>
 #include <audsrv.h>
 #include <kernel.h>
 #include <libpad.h>
@@ -168,7 +171,7 @@ void smw_som_menu(int16_t *stereo, int frames) {
 
 void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, const uint32_t *fundo_vinheta,
                const uint32_t *fundo_titulo, const uint32_t *fundo_apoio) {
-  /* A_START: a vinheta abre (o cubo trava FORMATO_VINHETA_TRAVA depois);
+  /* A_START: a vinheta abre (a logo trava FORMATO_VINHETA_TRAVA depois);
      B_START: o titulo; C_START: a tela de apoio. Cada tela abre em circulo
      nos primeiros FORMATO_IRIS_QUADROS e fecha nos ultimos. */
   enum { A_START = 20, B_START = 330, C_START = 480, IRIS = FORMATO_IRIS_QUADROS };
@@ -183,12 +186,21 @@ void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, cons
   tex.TBW = FORMATO_W / 64;
   tex.Mem = (u32 *)cena_px;
   tex.Vram = gsKit_vram_alloc(gs, gsKit_texture_size(FORMATO_W, FORMATO_H, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
-  if (tex.Vram == GSKIT_ALLOC_ERROR) return;  /* sem VRAM: vai direto ao jogo */
+  if (tex.Vram == GSKIT_ALLOC_ERROR) {  /* sem VRAM: vai direto ao jogo */
+    smw_log("Abertura: sem VRAM para a textura (VRAM do gsKit ate %lx)", (unsigned long)gs->CurrentPointer);
+    return;
+  }
+  smw_log("Abertura: VRAM do gsKit ate %lx", (unsigned long)gs->CurrentPointer);
 
   sound = audio_ok ? malloc(SOUND_FRAMES * 4) : NULL;
   sound_at = 0;
   if (sound) synth();
 
+  /* v0.18: o tempo do desenho da vinheta (a logo 3D do kit custa uns 10 ms por quadro no EE, contra
+     16,7 ms da TV; passando, a vinheta so anda mais devagar ali), para o log. */
+  uint64_t v_soma = 0;  /* 64 bits: 310 quadros de mais de 47 ms passariam de 32 (revisão) */
+  uint32_t v_pior = 0;
+  int v_quadros = 0;
   /* Um quadro por vsync (gsKit_sync_flip espera a TV). */
   for (int frame = 0;; frame++) {
     int f = frame + skip, r = FORMATO_IRIS_MAX;
@@ -196,12 +208,17 @@ void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, cons
     held = now;  /* so vale botao apertado depois de solto */
     if (f < C_START && (pressed & PAD_START)) skip += C_START - f, f = C_START;
     if (f >= C_START + 60 && leaving < 0 && (pressed & (PAD_START | PAD_CROSS))) leaving = 0;
+    if (f == C_START + 60) smw_log("Abertura: apoio pronto para START");  /* a bancada espera esta linha */
     if (f >= C_START + 60 * 20 && leaving < 0) leaving = 0;
     if (f >= A_START && f < C_START) feed_sound();
     if (f < A_START) {
       r = 0;  /* preto */
     } else if (f < B_START) {
+      const uint32_t t0 = cpu_ticks();
       formato_vinheta(cena_px, msx, f - A_START, fundo_vinheta);
+      const uint32_t dt = cpu_ticks() - t0;
+      v_soma += dt, ++v_quadros;
+      if (dt > v_pior) v_pior = dt;
       if (f < A_START + IRIS) r = formato_iris_raio(f - A_START, true);
       else if (f >= B_START - IRIS) r = formato_iris_raio(f - (B_START - IRIS), false);
     } else if (f < C_START) {
@@ -222,6 +239,11 @@ void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, cons
   }
   memset(cena_px, 0, sizeof(cena_px));
   smw_mostra_quadro(gs, &tex, cena_px, p480, 0, tex.Width);
+  if (v_quadros)  /* 294912 ciclos do EE = 1 ms; décimos de ms */
+    smw_log("Abertura: vinheta desenhada em %lu.%lu ms por quadro, pior %lu.%lu ms (%d quadros)",
+            (unsigned long)(v_soma / (uint64_t)v_quadros / 294912u),
+            (unsigned long)(v_soma / (uint64_t)v_quadros % 294912u * 10u / 294912u),
+            (unsigned long)(v_pior / 294912u), (unsigned long)(v_pior % 294912u * 10u / 294912u), v_quadros);
   free(sound);
   sound = NULL;
 }

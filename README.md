@@ -2,16 +2,17 @@
 
 Port da Retrogames Patos de Minas baseado no trabalho de engenharia reversa do projeto snesrev/smw. A lógica de Super Mario World é compilada em C para o processador do PS2. Para jogar, o executável lê gráficos, mapas, sons e tabelas de uma cópia americana do cartucho fornecida pelo jogador.
 
-**Versão 0.17 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
+**Versão 0.18 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
 
 - Roda direto no processador do PS2 (não é emulador do SNES inteiro): a lógica do jogo é C compilado para o Emotion Engine.
 - Tela AJUSTES no começo: vídeo 240p (cabo AV, qualquer TV; o recomendado) ou 480p (componente/HDMI), tela 4:3 ou 16:9 e idioma, sempre com os pixels nítidos. Vídeo novo só fica se você confirmar que a imagem apareceu.
 - 1280 pontos por linha em todos os vídeos (no 480p, quadro de 16 bits): todo pixel do SNES com a mesma largura, também no 16:9.
 - Tela 16:9 opcional (beta), só no vídeo 480p (componente ou HDMI): nas fases mostra 43 colunas a mais de cada lado, para TV no modo widescreen (no começo e no fim da fase, o que fica fora dela aparece preto). Escolha na tela AJUSTES; L2 + R2 + CRUZ troca no jogo.
 - Posição da imagem na TV (para centralizar pelo AV), como o ajuste de posição de um monitor, sem perder nitidez: linha POSIÇÃO na tela AJUSTES e L2 + R2 + setas no jogo. O tamanho da v0.14.1 saiu (pelo AV a imagem reduzida embaçava ou perdia linhas).
-- Telas de carregamento, AJUSTES, a vinheta da Retrogames e a apresentação com um cenário do próprio jogo de fundo (desenhado da cópia do jogador ao abrir), caixas pretas como as mensagens do jogo, a fonte das mensagens e a moeda do jogo (também lidas da cópia do jogador), os efeitos sonoros do jogo nos menus e transição em círculo entre as telas.
+- Telas de carregamento, AJUSTES, a vinheta da Retrogames (com a logomarca da loja em 3D, a mesma dos outros ports) e a apresentação com um cenário do próprio jogo de fundo (desenhado da cópia do jogador ao abrir), caixas pretas como as mensagens do jogo, a fonte das mensagens e a moeda do jogo (também lidas da cópia do jogador), os efeitos sonoros do jogo nos menus e transição em círculo entre as telas.
 - Trapaças (códigos Pro Action Replay) num texto, `TRAPACAS.TXT`: liga e desliga na tela AJUSTES ou com L2 + R2 + SELECT no jogo. O pacote traz 13, conferidas no jogo, todas desligadas.
-- Roda os 60 quadros por segundo e desenha um sim, outro não (30 imagens por segundo), sempre no mesmo ritmo, com a velocidade e a música corretas.
+- Roda os 60 quadros por segundo e desenha um sim, outro não (30 imagens por segundo), sempre no mesmo ritmo, com a velocidade e a música corretas. Em teste (começam desligados): desenho pelo GS e 60 imagens por segundo (veja Controles).
+- Analógico esquerdo como direcional (8 direções), além do direcional.
 - **Gravador SMW PS2**: um HTML que abre em qualquer navegador, confere a cópia do jogo e grava o aplicativo, a ISO ou os dois no pendrive.
 - Em português do Brasil: mensagens, nomes das fases, textos dos castelos e as palavras grandes (VAMOS, MARIO!, FIM DE JOGO, TEMPO ESGOTADO!, JOGO BÔNUS, com letras desenhadas pelo port, e FASE COMPLETA!). Ainda em inglês: os menus do título, dos arquivos, de continuar e de salvar, e o TIME do placar. O inglês (o original) se escolhe na tela AJUSTES.
 - Grava no pendrive ou no Memory Card (pasta `SMWPS2`, com ícone 3D no navegador do PS2).
@@ -19,7 +20,7 @@ Port da Retrogames Patos de Minas baseado no trabalho de engenharia reversa do p
 - Abre pelo OPL como aplicativo (ELF) ou como ISO na lista de jogos.
 - Testado num PS2 de verdade pelo OPL.
 
-**Para jogar, baixe o pacote na página de [Releases](https://github.com/guilhermesoti/smw-ps2/releases)** e siga o `LEIA-ME.txt`. O pacote não traz o jogo: é preciso ter a sua própria cópia americana do cartucho. As novidades de cada versão estão no `LEIA-ME.txt`.
+**Para jogar, baixe o pacote na página de [Releases](https://github.com/portretrogames/smw-ps2/releases)** e siga o `LEIA-ME.txt`. O pacote não traz o jogo: é preciso ter a sua própria cópia americana do cartucho. As novidades de cada versão estão no `LEIA-ME.txt`.
 
 ## Compilar o executável
 
@@ -36,7 +37,7 @@ make -C Fonte -j4
 sha256sum APPS/SMW/SMW.ELF
 ```
 
-O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `Fonte/audsrv/` (PS2SDK com o volume do PCM corrigido; veja o `LEIA-ME.txt` dessa pasta). O SHA-256 do ELF da v0.17 obtido com o ps2dev v2.0.0 foi `ecea6b3ca15f50471a1a3fbc9bc5f809a2664a6dd61d1965d57833519913b643`.
+O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `kit/iop/audsrv/` (PS2SDK com o volume do PCM corrigido e as correções do kit comum dos ports da Retrogames; veja o `LEIA-ME.txt` dessa pasta). A pasta `kit/` é a cópia do kit comum dos ports da Retrogames (ps2-port-kit: o repositório do kit não é publicado, cada port leva a sua cópia; `kit/ORIGEM.txt` diz de qual versão, e a licença está no `kit/README.md`): o Mario usa dela a logomarca 3D da vinheta, o analógico como direcional, os modos de vídeo do teste na bancada, o `audsrv` e a conferência da VRAM. O SHA-256 do ELF da v0.18 obtido com o ps2dev v2.0.0 foi `67c52bef63752941257668a136f12fb87a52dd7430d44960a70b4c8b870d68f0`.
 
 ## Gravador SMW PS2 (programa no PC)
 
@@ -103,7 +104,7 @@ A lista `APPS/SMW/TRAPACAS.TXT` (ao lado do ELF) também entra na ISO; sem ela, 
 
 | Controle do PS2 | Ação |
 | --- | --- |
-| Direcional | Mover Mario e navegar nos menus |
+| Direcional ou analógico esquerdo | Mover Mario e navegar nos menus (o analógico em 8 direções; o controle entra sozinho no modo analógico, e o botão ANALOG continua desligando) |
 | Cruz (×) | Pular e confirmar |
 | Quadrado (□) | Correr e carregar objetos |
 | Círculo (○) | Salto giratório |
@@ -286,8 +287,25 @@ python3 testes/gs_modelo.py "/caminho/Super Mario World (USA).zip"
 ```
 
 Teste no PS2 de verdade pela rede (bancada do autor: PS2LINK no Memory Card, placa de captura e a `ps2ctl`, que aperta
-os botões; nada disso vem no pacote): `bash testes/rodar_port_ps2.sh [segundos] [rótulo]`. Aberto por `host:`, o jogo
-não reinicia o IOP, para não derrubar a ligação com o PC.
+os botões; nada disso vem no pacote): `bash testes/rodar_port_ps2.sh [segundos] [rótulo]` (com `VINHETA=1` a abertura
+inteira, `STICK=1` o analógico, `SOM=s` grava o som da placa e resume com `testes/som_bancada.py`). Aberto por `host:`,
+o jogo não reinicia o IOP, para não derrubar a ligação com o PC. Liga, abre o PS2LINK e desliga o PS2 pelas ferramentas
+comuns da bancada (`kit/ferramentas/bancada/`).
+
+Modos de vídeo padrão do teste na bancada (480p 4:3, 480p 16:9, 480i 4:3 para fotografar o 240p, e 240p 4:3 só pelo
+log): um ELF de teste por modo (`KIT_TESTE_VIDEO=0..3 make -C Fonte`, em `Fonte/build/teste_video_<n>/`; sem a tela
+AJUSTES, sem confirmar e sem gravar os ajustes) e a matriz, com a conferência de cada modo pelo log e pelas fotos:
+
+```sh
+kit/ferramentas/bancada/matriz_video.sh -m "480p43 480p169 480i43 240p43" -- bash testes/bancada_video.sh
+```
+
+VRAM do GS (no `check.sh`): `python3 kit/ferramentas/vram_orcamento.py testes/vram_declaracao.py` confere se cada modo
+de vídeo cabe nos 4 MB e se o medido na bancada (linhas "VRAM do gsKit ate" do log) bate com o modelo.
+
+Som contra o hardware (ROMs e referências baixadas numa pasta de trabalho fora do repositório; precisa da cópia do
+jogo em `.sfc`): `kit/snes/testes/preparar.sh Fonte/engine/src` e `kit/snes/testes/som/roda_teste_som.sh <jogo.sfc>`
+(o `README.md` dessa pasta explica os números).
 
 ## Montar os pacotes de uma versão
 

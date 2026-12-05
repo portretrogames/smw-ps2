@@ -12,6 +12,7 @@
  * para a opcao marcada: no 16:9 ele e desenhado espremido, e a TV em modo
  * Wide (que estica a imagem 4:3 em 4/3) o deixa redondo de novo. */
 #include "formato.h"
+#include "kit/logo3d.h" /* ps2-port-kit 0.10.0/0.18.0: a logomarca 3D da vinheta */
 #include "files.h"  /* smw_16_9_vale */
 #include "game.h"   /* SmwArteMenu */
 #include <math.h>
@@ -682,7 +683,11 @@ void formato_trapacas(uint32_t *destino, const unsigned char *letras, const List
    telas: a cena do jogo atras, a caixa preta de borda dupla e, dentro dela,
    as particulas, o cubo dourado e os textos. As distancias na horizontal
    valem 0,8 das de antes: o pixel do quadro de 256 e 1,25 vez mais largo
-   que o do de 320. */
+   que o do de 320. Na v0.18 (04/12/2026, pedido do usuario para todos os
+   ports) a logomarca da Retrogames em 3D (kit/logo3d.h do ps2-port-kit)
+   entrou no lugar do cubo, com a animacao e os textos da abertura do kit
+   (kit/src/abertura.c): o nome ja esta na logo; embaixo dela, a linha de
+   servicos da marca. */
 
 enum { VX = 18, VY = 16, VW = W - 36, VH = 192, V_PARTICULAS = 160, V_CY = 76 };
 static float v_angulo[V_PARTICULAS], v_raio[V_PARTICULAS];
@@ -700,32 +705,6 @@ static void ponto_brilho(int x, int y, unsigned r, unsigned g, unsigned b) {
   soma(x, y, r, g, b);
   soma(x + 1, y, r / 3, g / 3, b / 3), soma(x - 1, y, r / 3, g / 3, b / 3);
   soma(x, y + 1, r / 3, g / 3, b / 3), soma(x, y - 1, r / 3, g / 3, b / 3);
-}
-
-static void linha_brilho(float x0, float y0, float x1, float y1, unsigned r, unsigned g, unsigned b) {
-  float dx = x1 - x0, dy = y1 - y0;
-  int passos = (int)sqrtf(dx * dx + dy * dy) + 1;
-  for (int i = 0; i <= passos; i++) {
-    float t = (float)i / passos;
-    ponto_brilho((int)(x0 + dx * t), (int)(y0 + dy * t), r, g, b);
-  }
-}
-
-static void cubo(float cx, float cy, float lado, float ay, float ax, int nivel) {
-  static const int arestas[12][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7}, {7, 6}, {6, 4},
-                                     {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-  float sx[8], sy[8];
-  const float cy_ = cosf(ay), sy_ = sinf(ay), cx_ = cosf(ax), sx_ = sinf(ax);
-  for (int i = 0; i < 8; i++) {
-    float x = (i & 1) ? 1.f : -1.f, y = (i & 2) ? 1.f : -1.f, z = (i & 4) ? 1.f : -1.f;
-    float x1 = x * cy_ + z * sy_, z1 = -x * sy_ + z * cy_;
-    float y1 = y * cx_ - z1 * sx_, z2 = y * sx_ + z1 * cx_;
-    float k = 4.0f / (z2 + 6.0f);
-    sx[i] = cx + x1 * lado * k * 0.8f, sy[i] = cy + y1 * lado * k * 0.9f;
-  }
-  for (int i = 0; i < 12; i++)
-    linha_brilho(sx[arestas[i][0]], sy[arestas[i][0]], sx[arestas[i][1]], sy[arestas[i][1]],
-                 255 * nivel >> 8, 190 * nivel >> 8, 60 * nivel >> 8);
 }
 
 static uint32_t nivel_cor(uint32_t rgb, int nivel) /* nivel 0..256 */ {
@@ -760,8 +739,21 @@ void formato_vinheta(uint32_t *destino, const unsigned char *letras, int f, cons
   }
   const int trava = FORMATO_VINHETA_TRAVA;
   const float t = (float)f;
-  fundo(cena, 50);
-  caixa_a(VX, VY, VW, VH, 228);  /* um pouco mais escura que as outras: o brilho aparece mais */
+  /* v0.18: o fundo (a cena escurecida e a caixa) e o mesmo em todos os quadros: feito uma vez, no 1o
+     quadro da vinheta, e copiado depois. As duas misturas de cada ponto custavam mais que a logo 3D: no
+     PS2 a vinheta inteira levava 26 ms por quadro (bancada, 04/12/2026), mais que os 16,7 ms da TV. */
+  static uint32_t v_base[W * H];
+  static const uint32_t *v_base_cena;
+  static bool v_base_ok;
+  if (!v_base_ok || f == 0 || cena != v_base_cena) {
+    fundo(cena, 50);
+    caixa_a(VX, VY, VW, VH, 228);  /* um pouco mais escura que as outras: o brilho aparece mais */
+    memcpy(v_base, px, sizeof(v_base));
+    v_base_cena = cena;
+    v_base_ok = true;
+  } else {
+    memcpy(px, v_base, sizeof(v_base));
+  }
   if (f < trava) {  /* particulas em espiral ate o centro */
     const float k = 1.0f - (float)f / trava, gira = t * 0.04f + (1 - k) * 3.0f;
     for (int i = 0; i < V_PARTICULAS; i++) {
@@ -777,20 +769,23 @@ void formato_vinheta(uint32_t *destino, const unsigned char *letras, int f, cons
     }
   }
   if (f >= trava - 30) {
+    /* a logo nasce das particulas girando, freia e para de frente (kit_logo3d_animacao); o tamanho e o
+       da abertura do kit (240 pontos de 320), com a largura vezes 0,8 (pixel 1,25 vez mais largo) */
     int cresce = f < trava ? (f - (trava - 30)) * 256 / 30 : 256;
-    cubo(W / 2, V_CY, 35.0f * (0.4f + 0.6f * cresce / 256.0f), t * 0.035f, 0.5f + 0.25f * sinf(t * 0.02f),
-         f < trava ? cresce / 2 : 256);
+    float ay, ax, larg = 240.0f * (0.4f + 0.6f * cresce / 256.0f);
+    kit_logo3d_animacao(f - (trava - 30), &ay, &ax);
+    kit_logo3d_desenha(px, W, H, W / 2, V_CY, larg * 0.8f, larg * KIT_LOGO3D_PROPORCAO * 0.95f, ay, ax,
+                       f < trava ? 64 + cresce / 2 : 256);
   }
   if (f >= trava && f < trava + 12) {  /* clarao, dentro da caixa */
     unsigned k = (unsigned)(trava + 12 - f) * 20;
     for (int y = VY + 3; y < VY + VH - 3; y++)
       for (int x = VX + 3; x < VX + VW - 3; x++) soma(x, y, k, k, k);
   }
-  /* Os textos aparecem aos poucos (cor 0 = ainda nao aparece). */
-  const char *nome = "RETROGAMES";
-  uint32_t cor = f > trava + 20 ? nivel_cor(0xF2C14E, (f - (trava + 20)) * 8) : 0;
-  if (cor) texto((W - largura(nome, 3)) / 2, 132, nome, cor, 3);
-  if (f >= trava + 40 && f < trava + 130) varre(128, 158, 20 + (f - (trava + 40)) * 3);
+  /* Os textos aparecem aos poucos (cor 0 = ainda nao aparece); o brilho corre pela logo. */
+  if (f >= trava + 70 && f < trava + 160) varre(V_CY - 40, V_CY + 40, 20 + (f - (trava + 70)) * 3);
+  uint32_t cor = f > trava + 40 ? nivel_cor(0xC8D0F0, (f - (trava + 40)) * 8) : 0;
+  if (cor) texto_em(0, W, 134, "MANUTENCAO . COMPRA . VENDA", cor);
   cor = f > trava + 60 ? nivel_cor(0xC8D0F0, (f - (trava + 60)) * 8) : 0;
   if (cor) texto_em(0, W, 166, "Patos de Minas - MG", cor);
   cor = f > trava + 100 ? nivel_cor(0x9098B8, (f - (trava + 100)) * 6) : 0;

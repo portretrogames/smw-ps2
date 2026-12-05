@@ -1,0 +1,12 @@
+# Configuração da bancada do PS2 (Retrogames) — um lugar só (desembaraçar B, 03/12/2026).
+# Copie para ~/.config/retrogames/bancada.conf e ajuste. Formato KEY=valor, sem espaços nem aspas:
+# é lido pelo bash (rgforge, abrir_ps2link_mc0.sh), pelo Python (rgmon.py) e pelo make (kit.mk,
+# padrões do monitor).
+PS2_IP=192.168.18.250
+PS2_MASCARA=255.255.255.0
+PS2_GATEWAY=192.168.18.1
+PC_IP=192.168.18.114
+MONITOR_PORTA=7700
+PS2_VIDEO=/dev/video0
+# posição da pasta PS2LINK no mc0:/ do uLaunchELF (BOOT, DIGIMONWSC, OPL, POPSTARTER, PS2LINK...)
+PS2LINK_POS=5
