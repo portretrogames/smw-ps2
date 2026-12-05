@@ -1,5 +1,18 @@
 # Changelog — ps2-port-kit
 
+## 0.22.0 — 04/12/2026 (qual PS2 está rodando; ideias das pesquisas de PS1/PS2/SNES)
+Pedido do Guilherme: passar aos agentes o que as pesquisas de 04/12 acharam e melhorar o kit com isso.
+- **`include/kit/console.h`** (novo, só cabeçalho): `kit_console_ler()` lê o `rom0:ROMVER` da BIOS e
+  `kit_console_resumo()` dá a linha do log — "PS2: BIOS 2.20 E C 2006-09-05 (ROMVER …), IOP provavelmente PowerPC".
+  Os PS2 Slim do SCPH-75000 em diante trocaram o IOP (o R3000A do PS1) por um PowerPC que o imita: som, CD e
+  memory card podem mudar de tempo de um console para outro. Com o modelo no log fica fácil separar "erro do
+  port" de "erro deste console". O tipo de IOP vem da versão da BIOS (2.20+) e é só **provável** (o PS2Ident
+  confirma). `testes/console_pc.c` confere o texto no PC (com ASan/UBSan).
+- Nada muda no build nem no ELF de quem não usa. Pendência em cada port: pôr a linha no log do começo.
+- **Ideias anotadas para as próximas versões** (sem código ainda; estão em `ESTUDO_KIT_PS2_PORT.md`): vídeo do
+  MDEC com a conversão de cor pelo IPU; mistura de cores do SNES no GS como no SNESticle (MIT); som e CD em
+  streaming como nos jogos oficiais; MSU-1 opcional; depuração pela rede (ps2gdb) na bancada.
+
 ## 0.21.0 — 04/12/2026 (tema de cada jogo nas telas comuns)
 Pedido do Guilherme: as telas antes do jogo (AJUSTES, teste do vídeo, trapaças, carregando, erro, o título e a
 tela de apoio com o QR) com a cara de cada jogo, como no Super Mario World (cena do jogo atrás, caixas no estilo

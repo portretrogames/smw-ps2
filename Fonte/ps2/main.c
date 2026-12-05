@@ -8,6 +8,7 @@
 #include "src/ptbr.h"
 #include "kit/controle.h" /* kit 0.15.0: stick como direcional (só as funções inline; o controle é o daqui) */
 #include "kit/teste_video.h" /* kit 0.17.0: modos de vídeo do teste na bancada (só no ELF de teste) */
+#include "kit/console.h" /* kit 0.22.0: qual PS2 (BIOS, região, IOP provável) na linha do log */
 #include <audsrv.h>
 #include <debug.h>
 #include <dmaKit.h>
@@ -206,16 +207,15 @@ static void start_drivers(bool from_disc, bool from_host) {
   if (!sound) smw_log("Som: indisponivel, continuando sem som.");
 }
 
-/* BIOS version (for example 0220HD20060905), to know which console made the log. */
+/* Which console made the log (kit/console.h, kit 0.22.0): BIOS version, region, date and the
+   probable IOP ("PS2: BIOS 2.30 H C 2008-02-20 (ROMVER 0230HC20080220), IOP provavelmente PowerPC
+   (SCPH-75000+)"). From the SCPH-75000 on the IOP is a PowerPC imitating the PS1 CPU, so sound,
+   CD and memory card timing can differ between consoles. Up to v0.18.1: "Console: ROMVER ...". */
 static void log_console(void) {
-  char ver[32] = "";
-  FILE *f = fopen("rom0:ROMVER", "r");
-  if (f) {
-    if (!fgets(ver, sizeof(ver), f)) ver[0] = '\0';
-    fclose(f);
-  }
-  ver[strcspn(ver, "\r\n")] = '\0';
-  smw_log("Console: ROMVER %s", ver[0] ? ver : "(nao foi lido)");
+  KitConsole pc;
+  char linha[KIT_CONSOLE_RESUMO_TAM];
+  kit_console_ler(&pc);
+  smw_log("%s", kit_console_resumo(&pc, linha, sizeof linha));
 }
 
 /* Left stick as the D-pad (04/12/2026, as kit_controle_ler of the ps2-port-kit 0.3.3/0.15.0, used by

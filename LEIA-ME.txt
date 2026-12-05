@@ -346,7 +346,8 @@ descrição do problema.
   Para levar para o computador, copie mc0:/SMWPS2/SMW_LOG.TXT (Memory
   Card 1; mc1: é o cartão 2) para o pendrive com o wLaunchELF.
 
-O que fica anotado: a versão do jogo e a da BIOS do console (ROMVER),
+O que fica anotado: a versão do jogo e a da BIOS do console (ROMVER,
+com a região e o tipo provável do processador de entrada e saída),
 os drivers carregados, onde o jogo e o save foram achados, a escolha
 da tela AJUSTES, cada vídeo testado (com a largura usada: 1280 pontos
 ou a antiga, 512 / 640 no 480p) e se você confirmou a imagem, os saves
