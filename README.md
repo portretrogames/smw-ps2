@@ -11,7 +11,7 @@ Port da Retrogames Patos de Minas baseado no trabalho de engenharia reversa do p
 - Posição da imagem na TV (para centralizar pelo AV), como o ajuste de posição de um monitor, sem perder nitidez: linha POSIÇÃO na tela AJUSTES e L2 + R2 + setas no jogo. O tamanho da v0.14.1 saiu (pelo AV a imagem reduzida embaçava ou perdia linhas).
 - Telas de carregamento, AJUSTES, a vinheta da Retrogames (com a logomarca da loja em 3D, a mesma dos outros ports) e a apresentação com um cenário do próprio jogo de fundo (desenhado da cópia do jogador ao abrir), caixas pretas como as mensagens do jogo, a fonte das mensagens e a moeda do jogo (também lidas da cópia do jogador), os efeitos sonoros do jogo nos menus e transição em círculo entre as telas.
 - Trapaças (códigos Pro Action Replay) num texto, `TRAPACAS.TXT`: liga e desliga na tela AJUSTES ou com L2 + R2 + SELECT no jogo. O pacote traz 13, conferidas no jogo, todas desligadas.
-- Roda os 60 quadros por segundo e desenha um sim, outro não (30 imagens por segundo), sempre no mesmo ritmo, com a velocidade e a música corretas. Em teste (começam desligados): desenho pelo GS e 60 imagens por segundo (veja Controles).
+- 60 imagens por segundo, com a velocidade e a música corretas: o GS do PS2 desenha a imagem a partir dos gráficos do jogo (fases, mapa, título, janelas, mistura de cores, chefes em modo 7 e o mosaico das transições), no 4:3 e no 16:9; o EE só desenha as poucas linhas que o GS não faz igual. Sem o GS (sem VRAM ou o GIF parado), volta sozinho ao desenho no EE com 30 imagens por segundo.
 - Analógico esquerdo como direcional (8 direções), além do direcional.
 - **Gravador SMW PS2**: um HTML que abre em qualquer navegador, confere a cópia do jogo e grava o aplicativo, a ISO ou os dois no pendrive.
 - Em português do Brasil: mensagens, nomes das fases, textos dos castelos e as palavras grandes (VAMOS, MARIO!, FIM DE JOGO, TEMPO ESGOTADO!, JOGO BÔNUS, com letras desenhadas pelo port, e FASE COMPLETA!). Ainda em inglês: os menus do título, dos arquivos, de continuar e de salvar, e o TIME do placar. O inglês (o original) se escolhe na tela AJUSTES.
@@ -115,8 +115,6 @@ A lista `APPS/SMW/TRAPACAS.TXT` (ao lado do ELF) também entra na ISO; sem ela, 
 | L2 + R2 + setas | Mover a imagem na TV para centralizar (2 pixels do SNES a cada toque, até 16 para cada lado) |
 | L2 + R2 + SELECT | Lista de trapaças (o jogo fica parado; ○ ou SELECT volta) |
 | L2 + R2 + △ | Medidor de desempenho (quadros desenhados por segundo e tempos de desenho, envio ao GS e lógica) |
-| L2 + R2 + L1 | Em teste: desenho pelo GS (o GS desenha as linhas que consegue desenhar igual ao EE: fases, mapa, título e janelas; as outras continuam no EE). Só no 4:3; começa desligado e não fica gravado |
-| L2 + R2 + R1 | Em teste: 60 imagens por segundo (uma por quadro da TV) em vez de 30. Feito para usar com o desenho pelo GS; começa desligado e não fica gravado |
 
 ## Repetir o teste de regressão
 
@@ -278,9 +276,10 @@ mosaico, janelas, mistura de cor...). As regras estão no começo do `testes/con
 python3 testes/contar_linhas_gs.py "/caminho/Super Mario World (USA).zip" --relatorio /tmp/contagem.json
 ```
 
-Desenho pelo GS (em teste, L2 + R2 + L1 no jogo): o `testes/gs_modelo.py` faz no PC o que o GS faria, com as mesmas
-faixas, tiles, janelas e OBJ, e compara ponto a ponto com o desenhador de software nas 235 salas (`--sanitizar` com
-ASan/UBSan, `--quadros 300` para ir mais rápido, `--motivos 20` para ver o que ainda fica no software):
+Desenho pelo GS (o padrão): o `testes/gs_modelo.py` faz no PC o que o GS faria, com as mesmas faixas, tiles, planos
+(modo 7 e mosaico), janelas e OBJ, e compara ponto a ponto com o desenhador de software nas 235 salas (`--sanitizar` com
+ASan/UBSan, `--quadros 300` para ir mais rápido, `--motivos 20` para ver o que ainda fica no software; com
+`SMW_GS_LARGO=1` no ambiente, em 16:9):
 
 ```sh
 python3 testes/gs_modelo.py "/caminho/Super Mario World (USA).zip"

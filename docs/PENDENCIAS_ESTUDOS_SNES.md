@@ -102,7 +102,8 @@ separado pra comparação depois dos teste o resultado por positivo aplicados no
 no ramo `estudo-snes` (pasta `Codigo-estudo-snes`, worktree do git, ao lado do `Codigo`); só o do SNESticle foi
 para o main.
 
-- **SNESticle → feito e aplicado no main** (desenho pelo GS, que continua em teste no L2+R2+L1):
+- **SNESticle → feito e aplicado no main** (desenho pelo GS, que era um teste no L2+R2+L1 e virou o padrão na
+  segunda leva de 05/12/2026, veja abaixo):
   - camadas BG1-3 com mistura da cor fixa (sem a tela secundária): paleta pré-misturada (`PPU_GS_PALETA_FIXA`);
     salas escuras do castelo do Bowser (1BD, 10E) de 0% para 95% das linhas pelo GS, bancada 18,8 → 8,1 ms;
   - camada 3 com a tela secundária (salas alagadas, `$2131` 0x24 e 0x34): a secundária vira índices no alfa da
@@ -133,3 +134,21 @@ para o main.
   original no lugar do player (`SMW_SOM_DRIVER=1`, ramo de estudo) funciona, mas no PS2 custa +6,2 ms por passo
   (LOGICA 2,8 → 9,0 ms) e o jogo cai para 20 imagens por segundo: não compensa. Pendente: no teste sintético do kit,
   o `dsp.c` ainda difere do SPC_DSP numa nota no pitch máximo (`tom_3fff`, 5,8 dB), e o player chega a 0x37DE.
+
+### Segunda leva (05/12/2026): GS e 60 por padrão, 16:9, modo 7 e mosaico pelo GS
+
+Pedido do Guilherme: "faz as 3 de uma vez pra verificar tudo e ja testar" (ramo `gs-60`).
+- **GS e 60 imagens por padrão:** os atalhos de teste L2+R2+L1/R1 saíram. Sem o GS (sem VRAM, GIF parado, lista de
+  trapaças aberta), o jogo volta ao EE com 30 imagens. O desenho pelo GS só liga com o motor de pé (na primeira
+  bancada a tela AJUSTES travou: o `gs_aplica` tentava ligar a PPU antes do `smw_start`).
+- **16:9 pelo GS:** as colunas extras saem da VRAM como no desenhador; a camada 3 só na tela nativa; janelas que
+  encostam na borda continuam pelas colunas extras; o que passa da cena é preto. Z e OBJ do GS com 384 colunas
+  (+224 KB); a abertura passou a usar a VRAM da textura das telas (−224 KB), então o fim da VRAM nos modos do jogo
+  não mudou (AJUSTES: 0x214000 → 0x24C000).
+- **Modo 7 e mosaico pelo GS:** o motor faz cada linha (com os registros dela) num plano de 8 bits, como o
+  desenhador; o GS desenha com uma CLUT de 256 (no mosaico das camadas 1 e 2, o bit 7 é a prioridade). Ficam no
+  software: mosaico na camada 3 ou com janela na linha, mosaico com a camada 3 misturada com a secundária.
+- **Modelo no PC:** 0 linhas diferentes nas 235 salas, no 4:3 e no 16:9; linhas pelo GS 22,01 → 24,85 milhões no
+  4:3 (99,6%) e 24,61 milhões no 16:9 (99,6%). Sobram no software: salas alagadas com OBJ na secundária (`TM 04 TS
+  13`), a camada 3 misturada com janela de cor (`cgwsel 22`) e o mosaico nas salas alagadas.
+

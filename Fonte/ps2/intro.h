@@ -9,9 +9,11 @@
    na tela de apoio (ou depois de 20 s).
    fundo_vinheta (v0.15), fundo_titulo e fundo_apoio (v0.14) sao cenas do
    jogo (256 x 224, 0x00RRGGBB, smw_capture_scene) para a vinheta da
-   Retrogames, o titulo e a tela de apoio, ou NULL. */
+   Retrogames, o titulo e a tela de apoio, ou NULL. vram: onde fica a textura da
+   abertura (256 x 224 CT32; 12/2026: a das telas, livre durante a abertura), ou 0 para
+   reservar uma. */
 void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, const uint32_t *fundo_vinheta,
-               const uint32_t *fundo_titulo, const uint32_t *fundo_apoio);
+               const uint32_t *fundo_titulo, const uint32_t *fundo_apoio, uint32_t vram);
 
 /* Desenha a textura t de (x0, y0) a (x1, y1), usando u1 x v1 texels, com os
    pixels nitidos (sem filtro). */

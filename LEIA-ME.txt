@@ -179,33 +179,29 @@ Durante o jogo (segurando L2 + R2):
 - L2 + R2 + SELECT: abre a lista de trapaças. O jogo e a música ficam
   parados até você voltar (CÍRCULO ou SELECT).
 - L2 + R2 + TRIÂNGULO: liga/desliga o medidor de desempenho, no canto
-  de baixo. "TELA 30" = o jogo desenhou 30 dos 60 quadros de cada
-  segundo, como deve ser (veja abaixo); menos que isso, a cena pesou.
+  de baixo. "TELA 60" = o jogo desenhou os 60 quadros de cada segundo,
+  como deve ser (veja abaixo); menos que isso, a cena pesou.
   "DESENHO" é o tempo médio de um quadro desenhado (lógica do jogo e
   desenho), "ENVIO" o de mandar a imagem para o GS e "LOGICA" o de um
   quadro pulado (só a lógica do jogo). Um quadro da TV dura 16,7 ms.
   Com o medidor ligado, os números de cada segundo vão também para o
   SMW_LOG.TXT; ao desligar, o arquivo é gravado (veja LOG DO CONSOLE).
-- L2 + R2 + L1 (em teste): liga/desliga o desenho pelo GS. O GS desenha
-  as linhas da tela que consegue desenhar igual ao desenho normal (a
-  maior parte das fases, o mapa e o título) e as outras continuam como
-  sempre; o DESENHO do medidor cai. Só no 4:3 ("GS SO NO 4:3" no 16:9);
-  começa desligado e não fica gravado.
-- L2 + R2 + R1 (em teste): 60 imagens por segundo em vez de 30 (uma a
-  cada quadro da TV). Com o desenho pelo GS ligado, o título, o mapa e
-  as fases testadas cabem; onde não cabe (a transição com mosaico ao
-  entrar numa fase), a imagem fica mais tempo na tela e o jogo roda
-  passos sem desenhar para seguir a TV. Começa desligado e não fica
-  gravado.
+- L1 e R1 com L2 + R2 (os testes do desenho pelo GS e das 60 imagens)
+  não fazem mais nada: os dois viraram o padrão.
 
 O ritmo do jogo segue a atualização da TV, e o som se ajusta a ela sem
-travar a imagem. Desde a v0.15 o jogo roda os 60 quadros de cada
-segundo e desenha um sim, outro não (TELA 30), sempre no mesmo ritmo:
-cada imagem fica dois quadros da TV, e a velocidade e a música
-continuam corretas. Se uma cena pesada atrasar, o jogo avança um
-quadro sem desenhar para recuperar. Até a v0.14.2 ele tentava desenhar
-todos (TELA 60) quando cabia, mas no console ficava trocando entre 60
-e 30.
+travar a imagem. O jogo roda os 60 quadros de cada segundo e desenha
+todos (TELA 60): o GS do PS2 desenha a imagem a partir dos gráficos do
+jogo (fases, mapa, título, janelas, mistura de cores, chefes em modo 7
+e o mosaico das transições), nos dois formatos de tela, e o
+processador principal só cuida do jogo e do que o GS não faz (poucas
+linhas, como algumas salas alagadas). Se uma cena pesada atrasar, a
+imagem fica mais um quadro da TV e o jogo avança um passo sem desenhar
+para recuperar, mantendo a velocidade e a música corretas.
+Se o GS não puder ser usado (falta de memória de vídeo ou o envio ao GS
+parar de responder), o jogo volta sozinho ao desenho antigo, no
+processador principal, com uma imagem a cada dois quadros da TV
+(TELA 30), como até a v0.18.1.
 
 TELA 16:9 (BETA)
 
@@ -243,9 +239,9 @@ toda, o Mario fica mais largo do que no SNES e parece que o 16:9
 - Nas fases que andam sozinhas (a tela empurra o Mario), ele continua
   sendo empurrado na borda da imagem 4:3, 43 colunas antes da borda da
   imagem larga.
-- Desenhar 342 colunas dá cerca de um terço a mais de trabalho. Se o
-  medidor (L2 + R2 + TRIÂNGULO) mostrar "TELA 30" com frequência numa
-  fase, conte para a gente qual foi.
+- O 16:9 também é desenhado pelo GS. Se o medidor (L2 + R2 +
+  TRIÂNGULO) mostrar menos que "TELA 60" com frequência numa fase,
+  conte para a gente qual foi.
 
 AJUSTES DE ABERTURA (SMW.CFG E SMW.OPT)
 

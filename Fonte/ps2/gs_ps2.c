@@ -8,12 +8,18 @@
    cada quadro (o motor escreve nela direto, sem gancho).
 
    VRAM do GS (cada área numa página de 8 KB):
-     Z 32 bits 256x224; 2 bpp PSMT4 512x512 (64 tiles por linha); 4 bpp PSMT4 256x512 (32
+     Z 32 bits 384x224; 2 bpp PSMT4 512x512 (64 tiles por linha); 4 bpp PSMT4 256x512 (32
      por linha); fonte extra PSMT4 128x32 (16 por linha); CLUTs CT32 64x64 (um bloco 8x8
      por paleta de 16: 0-7 4 bpp, 8-15 2 bpp, 16-23 4 bpp da mistura, 24-31 2 bpp da
      mistura, 32-39 4 bpp e 40-47 2 bpp da mistura com a cor fixa, 48-51 a CLUT de 256 de uma
      cor da camada 3 com a secundária, 52-55 e 59-62 as CLUTs "índice" e 56-58 as marcas das
-     cores 1-3 da camada 3); OBJ CT32 256x224 (também rascunho dos índices da secundária).
+     cores 1-3 da camada 3); OBJ CT32 384x224 (também rascunho dos índices da secundária).
+     Na área emprestada (a textura das telas, só usada fora do jogo): os planos 0 e 1 PSMT8
+     384x224 e as CLUTs de 256 dos planos (CT32 64x32, seis de 16x16: modo 7 e mosaico, nas
+     paletas normal, do fundo e da cor fixa).
+   O quadro do alvo tem 256 colunas no 4:3 e 342 no 16:9 (a coluna 0 da tela nativa na
+   coluna S.dx): o XYOFFSET leva a coluna x da tela para x + S.dx, e as texturas do OBJ e
+   dos planos são lidas na coluna do quadro (OBJ) ou em x + PPU_GS_X0 (planos).
    Teste de Z "maior" com o Z da ppu_gs.h; teste de alfa tira o índice 0 (alfa 0). */
 #include <stddef.h>
 #include <stdio.h>
@@ -37,11 +43,16 @@ enum {
   R_TEST_2 = 0x48, R_FRAME_2 = 0x4d, R_ZBUF_2 = 0x4f, R_BITBLTBUF = 0x50, R_TRXPOS = 0x51,
   R_TRXREG = 0x52, R_TRXDIR = 0x53
 };
-enum { PSM_CT32 = 0x00, PSM_T4 = 0x14, PSM_T8H = 0x1b, PSMZ_32 = 0x00 };
+enum { PSM_CT32 = 0x00, PSM_T8 = 0x13, PSM_T4 = 0x14, PSM_T8H = 0x1b, PSMZ_32 = 0x00 };
 /* blocos das CLUTs "índice" da camada 3 com a secundária (paletas 0-7) */
 static const uint8_t g_bloco_indice[8] = {52, 53, 54, 55, 59, 60, 61, 62};
 enum { ATST_EQUAL = 4, ATST_GREATER = 6, ZTST_ALWAYS = 1, ZTST_GEQUAL = 2, ZTST_GREATER = 3 };
 enum { LINHAS = PPU_GS_LINHAS, Z_FUNDO = 0x05 };
+/* largura máxima do quadro do alvo (16:9: 256 + 2 * 43 = 342) e das áreas de Z e de OBJ */
+enum { LARGURA_MAX = 384, BYTES_384 = 42 * 8192 };
+/* planos: PSMT8 384x224 (3 x 4 páginas de 128x64); CLUTs de 256 dos planos: 2 páginas */
+enum { BYTES_PLANO = 12 * 8192, BYTES_CLUT2 = 2 * 8192, BYTES_EMPRESTADA = 224 * 1024 };
+_Static_assert((int)PPU_GS_COLUNAS == (int)LARGURA_MAX, "a largura do plano é a do quadro");
 
 #define TAG(nloop, eop, flg, nreg) ((u64x)(nloop) | ((u64x)(eop) << 15) | ((u64x)(flg) << 58) | ((u64x)(nreg) << 60))
 #define TEX0(tbp, tbw, psm, tw, th, cbp, cld) \
@@ -68,7 +79,12 @@ static unsigned g_ad;  /* início do bloco A+D aberto (+1), 0 = nenhum */
 static struct {
   bool pronto, quadro;  /* quadro: o começo do quadro (caches) já foi */
   uint32_t alvo, z, c2, c4, cx, clut, obj;  /* endereços em bytes */
-  const uint32_t *linhas;                   /* o renderBuffer (256 por linha) */
+  uint32_t plano[PPU_GS_PLANOS], clut2;     /* na área emprestada (0 = sem planos) */
+  const uint32_t *linhas;                   /* o renderBuffer */
+  /* o quadro: S.dx colunas extras de cada lado (0 no 4:3), S.larg colunas, FBW S.fbw (em 64),
+     linhas do software com S.pitch pontos; a cena do quadro atual: S.esq e S.dir colunas
+     extras (o resto é preto) */
+  unsigned dx, larg, fbw, pitch, esq, dir;
   uint8_t m2[512][256] __attribute__((aligned(16)));
   uint8_t m4[512][128] __attribute__((aligned(16)));
   uint8_t mx[32][64] __attribute__((aligned(16)));
@@ -77,16 +93,17 @@ static struct {
   uint8_t sujo2[4096 / 8], lsujo2[64], sujo4[2048 / 8], lsujo4[64];
   bool sujo_extra, tudo_sujo;
   uint32_t normal[256], fundo[256], fixa[256];
-  bool clut_ok;
+  bool clut_ok, clut2_ok;
   uint32_t clutimg[64 * 64] __attribute__((aligned(16)));
+  uint32_t clut2img[64 * 32] __attribute__((aligned(16)));
   /* tiles da faixa, por grupo: 0-7 2 bpp, 8-15 4 bpp, 16-23 fonte extra (+24: mistura do
      fundo; +48: mistura com a cor fixa) */
   uint16_t ordem[8192];
   uint16_t l3[8192], ls[8192];  /* camada 3 com a secundária: tiles da camada 3 e da secundária */
-  /* OBJ da linha y: pontos CT32 (Z no alfa) nas colunas ox0..ox1-1 (múltiplos de 4) */
+  /* OBJ da linha y: pontos CT32 (Z no alfa) nas colunas do quadro ox0..ox1-1 (múltiplos de 4) */
   uint8_t tem_obj[LINHAS];
   uint16_t ox0[LINHAS], ox1[LINHAS];
-  uint32_t objpix[LINHAS][256] __attribute__((aligned(16)));
+  uint32_t objpix[LINHAS][LARGURA_MAX] __attribute__((aligned(16)));
   uint32_t z_obj[8];   /* Z usados pelos OBJ (um bit por valor) */
   uint8_t soft[LINHAS];
 } S __attribute__((aligned(64)));
@@ -182,26 +199,45 @@ static u64x *imagem(uint32_t dbp, unsigned dbw, unsigned psm, unsigned x, unsign
 }
 
 /* ------------------------------------------------------------ preparo --- */
-bool smw_gs_prepara(GSGLOBAL *gs, uint32_t alvo, const uint32_t *linhas) {
+void smw_gs_largura(unsigned extra, unsigned pitch) {
+  if (extra > (unsigned)PPU_GS_X0) extra = PPU_GS_X0;
+  S.dx = extra;
+  S.larg = 256u + 2u * extra;
+  S.fbw = (S.larg + 63u) / 64u;
+  S.pitch = pitch < S.larg ? S.larg : pitch;
+  S.esq = S.dir = extra;
+}
+
+bool smw_gs_prepara(GSGLOBAL *gs, uint32_t alvo, const uint32_t *linhas, uint32_t emprestada) {
   /* número de cada bloco 8x8 numa página PSMCT32 (8 x 4 blocos), como o GS guarda */
   static const uint8_t bl[4][8] = {{0,1,4,5,16,17,20,21},{2,3,6,7,18,19,22,23},{8,9,12,13,24,25,28,29},{10,11,14,15,26,27,30,31}};
   S.pronto = false;
   g_gs = gs;
   S.linhas = linhas;
+  if (!S.larg) smw_gs_largura(0, 256);
   if (alvo & 8191u) {
     printf("SMW GS: textura do quadro fora de uma pagina (%lx)\n", (unsigned long)alvo);
     return false;
   }
-  /* Z 224 KB, 2 bpp 128 KB, 4 bpp 64 KB, fonte extra 8 KB, CLUT 16 KB, OBJ 224 KB */
-  const uint32_t tam = 229376u + 131072u + 65536u + 8192u + 16384u + 229376u;
+  /* Z 336 KB, 2 bpp 128 KB, 4 bpp 64 KB, fonte extra 8 KB, CLUT 16 KB, OBJ 336 KB */
+  const uint32_t tam = BYTES_384 + 131072u + 65536u + 8192u + 16384u + BYTES_384;
   uint32_t base = gsKit_vram_alloc(gs, tam + 8192u, GSKIT_ALLOC_USERBUFFER);
   if (base == GSKIT_ALLOC_ERROR) {
     printf("SMW GS: sem VRAM para o desenho pelo GS (%lu bytes)\n", (unsigned long)tam);
     return false;
   }
   uint32_t a = (base + 8191u) & ~8191u;
-  S.alvo = alvo; S.z = a; a += 229376u; S.c2 = a; a += 131072u; S.c4 = a; a += 65536u;
+  S.alvo = alvo; S.z = a; a += BYTES_384; S.c2 = a; a += 131072u; S.c4 = a; a += 65536u;
   S.cx = a; a += 8192u; S.clut = a; a += 16384u; S.obj = a;
+  /* planos na área emprestada (alinhada à página; sem lugar, modo 7 e mosaico ficam no EE) */
+  const uint32_t e = (emprestada + 8191u) & ~8191u;
+  if (emprestada && emprestada != (uint32_t)GSKIT_ALLOC_ERROR &&
+      e + 2u * BYTES_PLANO + BYTES_CLUT2 <= emprestada + BYTES_EMPRESTADA) {
+    S.plano[0] = e; S.plano[1] = e + BYTES_PLANO; S.clut2 = e + 2u * BYTES_PLANO;
+  } else {
+    S.plano[0] = S.plano[1] = S.clut2 = 0;
+  }
+  PpuGsPlanosLigados = S.clut2 != 0;  /* sem a área: modo 7 e mosaico ficam no software */
   for (unsigned b = 0; b < 256u; b++) {
     uint32_t v = 0;
     for (unsigned k = 0; k < 8u; k++) v |= (uint32_t)((b >> (7u - k)) & 1u) << (4u * k);
@@ -223,9 +259,10 @@ bool smw_gs_prepara(GSGLOBAL *gs, uint32_t alvo, const uint32_t *linhas) {
   g_devolver = false;
   g_pac_i = 0; g_pac = g_pacs[0];
   S.pronto = true;
-  printf("SMW GS: alvo %lx z %lx c2 %lx c4 %lx cx %lx clut %lx obj %lx fim %lx\n",
+  printf("SMW GS: alvo %lx z %lx c2 %lx c4 %lx cx %lx clut %lx obj %lx fim %lx planos %lx %lx clut2 %lx\n",
          (unsigned long)S.alvo, (unsigned long)S.z, (unsigned long)S.c2, (unsigned long)S.c4,
-         (unsigned long)S.cx, (unsigned long)S.clut, (unsigned long)S.obj, (unsigned long)(S.obj + 229376u));
+         (unsigned long)S.cx, (unsigned long)S.clut, (unsigned long)S.obj, (unsigned long)(S.obj + BYTES_384),
+         (unsigned long)S.plano[0], (unsigned long)S.plano[1], (unsigned long)S.clut2);
   return true;
 }
 
@@ -239,6 +276,7 @@ void smw_gs_tempos(SmwGsTempos *t) {
 void smw_gs_tudo_sujo(void) {
   S.tudo_sujo = true;
   S.clut_ok = false;
+  S.clut2_ok = false;
 }
 
 /* ------------------------------------------------------- caches de tiles --- */
@@ -330,6 +368,7 @@ static void cluts(const uint32_t *normal, const uint32_t *fundo, const uint32_t 
   if (fundo) memcpy(S.fundo, fundo, sizeof(S.fundo));
   if (fixa) memcpy(S.fixa, fixa, sizeof(S.fixa));
   S.clut_ok = true;
+  S.clut2_ok = false;  /* as dos planos sobem quando uma faixa com plano pedir */
   for (unsigned k = 0; k < 8u; k++) {
     paleta_em(k, S.normal, k * 16u, 16);       /* 4 bpp */
     paleta_em(8u + k, S.normal, k * 4u, 4);    /* 2 bpp (BG3) */
@@ -352,18 +391,52 @@ static void cluts(const uint32_t *normal, const uint32_t *fundo, const uint32_t 
   ad(R_TEXFLUSH, 0);
 }
 
+/* CLUTs de 256 dos planos (CSM1: os bits 3 e 4 do índice trocados), seis quadrados de
+   16x16 na imagem 64x32: (tipo, mosaico) em x = (2 * tipo + mosaico) % 4 * 16,
+   y = (2 * tipo + mosaico) / 4 * 16. Modo 7: o índice inteiro (0 transparente, alfa 0x80);
+   mosaico: o índice & 0x7f com alfa 0x40 (prioridade 0) ou 0x80 (bit 7 ligado). */
+static unsigned clut2_bloco(unsigned tipo, bool mosaico) {
+  static const uint8_t bloco[8] = {0, 4, 16, 20, 8, 12, 24, 28};  /* (x, y) de 16 em 16 -> bloco da página */
+  return bloco[(2u * tipo + (mosaico ? 1u : 0u)) & 7u];
+}
+static void cluts_planos(void) {
+  if (S.clut2_ok) return;
+  S.clut2_ok = true;
+  const uint32_t *pal[3] = {S.normal, S.fundo, S.fixa};
+  for (unsigned q = 0; q < 6u; q++) {
+    const unsigned tipo = q / 2u;
+    const bool mos = (q & 1u) != 0;
+    uint32_t *d = &S.clut2img[(q / 4u) * 16u * 64u + (q % 4u) * 16u];
+    for (unsigned i = 0; i < 256u; i++) {
+      const unsigned pos = (i & ~0x18u) | ((i & 0x10u) >> 1) | ((i & 0x08u) << 1);
+      const unsigned c = mos ? (i & 0x7fu) : i;
+      const uint32_t alfa = mos ? ((i & 0x80u) ? 0x80000000u : 0x40000000u) : 0x80000000u;
+      d[(pos >> 4) * 64u + (pos & 15u)] = c ? ((pal[tipo][c] & 0xffffffu) | alfa) : 0;
+    }
+  }
+  memcpy(imagem(S.clut2 / 256u, 1, PSM_CT32, 0, 0, 64, 32, 512), S.clut2img, sizeof(S.clut2img));
+  ad(R_TEXFLUSH, 0);
+}
+
 /* -------------------------------------------------------------- desenho --- */
 /* FRAME e ZBUF do contexto 2 no nosso quadro: fbmsk = bits que o desenho não muda;
    zmsk = 1, não grava o Z */
-static u64x frame2(uint32_t fbmsk) {
-  return (u64x)(S.alvo / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24) | ((u64x)fbmsk << 32);
+static u64x frame2_em(uint32_t base, uint32_t fbmsk) {
+  return (u64x)(base / 8192u) | ((u64x)S.fbw << 16) | ((u64x)PSM_CT32 << 24) | ((u64x)fbmsk << 32);
 }
+static u64x frame2(uint32_t fbmsk) { return frame2_em(S.alvo, fbmsk); }
 static u64x zbuf2(unsigned zmsk) { return (u64x)(S.z / 8192u) | ((u64x)PSMZ_32 << 24) | ((u64x)zmsk << 32); }
+
+/* recortes: o quadro todo, a cena e a tela nativa (as linhas y0..y1) */
+static void recorte(int x0, int x1, unsigned y0, unsigned y1) {
+  ad(R_SCISSOR_2, SCISSOR((unsigned)(x0 + (int)S.dx), (unsigned)(x1 - 1 + (int)S.dx), y0, y1));
+}
+static void recorte_cena(unsigned y0, unsigned y1) { recorte(-(int)S.esq, 256 + (int)S.dir, y0, y1); }
 
 static void estado(void) {
   ad(R_FRAME_2, frame2(0));
   ad(R_ZBUF_2, zbuf2(0));
-  ad(R_XYOFFSET_2, (u64x)(2048 << 4) | ((u64x)(2048 << 4) << 32));
+  ad(R_XYOFFSET_2, (u64x)((2048 - S.dx) << 4) | ((u64x)(2048 << 4) << 32));
   ad(R_TEX1_2, 0);
   ad(R_CLAMP_2, 0);
 }
@@ -371,6 +444,9 @@ static void estado(void) {
 static void comeca_quadro(const Ppu *p) {
   if (S.quadro) return;
   S.quadro = true;
+  if (p->extraLeftRight != S.dx) smw_gs_largura(p->extraLeftRight, S.pitch);
+  S.esq = p->extraLeftCur < S.dx ? p->extraLeftCur : S.dx;
+  S.dir = p->extraRightCur < S.dx ? p->extraRightCur : S.dx;
   estado();
   const uint32_t t0 = cpu_ticks();
   marca_sujos(p);
@@ -413,13 +489,13 @@ static void emite_tiles(const PpuGsTile *tiles, const uint16_t *lista, unsigned 
 /* Sprites de uma linha (y) nas colunas ligadas de m: XYZ2 aos pares (REGLIST), com o
    PRIM e o RGBAQ que estiverem valendo. A maior parte das palavras é toda 0 ou toda 1. */
 static void trechos(const PpuGsMascara m, unsigned y) {
-  uint16_t ini[128], fim[128];
+  int16_t ini[PPU_GS_COLUNAS / 2 + 1], fim[PPU_GS_COLUNAS / 2 + 1];
   unsigned n = 0, x0 = 0;
   bool dentro = false;
-  for (unsigned w = 0; w < 8u; w++) {
+  for (unsigned w = 0; w < PPU_GS_PALAVRAS; w++) {
     const uint32_t v = m[w];
     if (v == 0) {
-      if (dentro) { ini[n] = (uint16_t)x0; fim[n++] = (uint16_t)(w * 32u); dentro = false; }
+      if (dentro) { ini[n] = (int16_t)x0; fim[n++] = (int16_t)(w * 32u); dentro = false; }
       continue;
     }
     if (v == 0xffffffffu) {
@@ -429,18 +505,18 @@ static void trechos(const PpuGsMascara m, unsigned y) {
     for (unsigned b = 0; b < 32u; b++) {
       const bool liga = (v >> b) & 1u;
       if (liga && !dentro) { x0 = w * 32u + b; dentro = true; }
-      else if (!liga && dentro) { ini[n] = (uint16_t)x0; fim[n++] = (uint16_t)(w * 32u + b); dentro = false; }
+      else if (!liga && dentro) { ini[n] = (int16_t)x0; fim[n++] = (int16_t)(w * 32u + b); dentro = false; }
     }
   }
-  if (dentro) { ini[n] = (uint16_t)x0; fim[n++] = 256; }
+  if (dentro) { ini[n] = (int16_t)x0; fim[n++] = PPU_GS_COLUNAS; }
   if (!n) return;
   fecha_ad();
   cabe(n + 2u);
   g_pac[g_n++] = TAG(n, 0, 1, 2);
   g_pac[g_n++] = (u64x)R_XYZ2 | ((u64x)R_XYZ2 << 4);
-  for (unsigned k = 0; k < n; k++) {
-    g_pac[g_n++] = XYZ(ini[k], (int)y, Z_FUNDO);
-    g_pac[g_n++] = XYZ(fim[k], (int)y + 1, Z_FUNDO);
+  for (unsigned k = 0; k < n; k++) {  /* bit -> coluna da tela */
+    g_pac[g_n++] = XYZ(ini[k] - PPU_GS_X0, (int)y, Z_FUNDO);
+    g_pac[g_n++] = XYZ(fim[k] - PPU_GS_X0, (int)y + 1, Z_FUNDO);
   }
 }
 
@@ -453,8 +529,8 @@ static void marca_classe(const PpuGsMascara *m, unsigned y0, unsigned y1) {
   ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
   ad(R_PRIM, PRIM_SPRITE(0, 0));
   ad(R_RGBAQ, 0);
-  ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
-  ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  ad(R_XYZ2, XYZ(-(int)S.dx, (int)y0, Z_FUNDO));
+  ad(R_XYZ2, XYZ(256 + (int)S.dx, (int)y1 + 1, Z_FUNDO));
   ad(R_RGBAQ, 0x80000000ull);
   for (unsigned y = y0; y <= y1; y++) trechos(m[y], y);
   ad(R_FRAME_2, frame2(0x80000000u));
@@ -471,10 +547,7 @@ static void marca_classe(const PpuGsMascara *m, unsigned y0, unsigned y1) {
    cor k é o ponto de cima (CLUT da marca, teste de Z "maior ou igual", só o bit 31
    gravado), um sprite da faixa lê os índices da secundária como PSMT8H com a CLUT de 256 da
    cor k (paleta[k]: o índice 0 é a cor k com a cor fixa) só nesses pontos (DATE) e o bit 31
-   volta a 1. */
-static u64x frame2_em(uint32_t base, uint32_t fbmsk) {
-  return (u64x)(base / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24) | ((u64x)fbmsk << 32);
-}
+   volta a 1. A camada 3 só existe na tela nativa (colunas 0-255). */
 static void camada3(const PpuGsCamada3 *c3, const PpuGsTile *tiles, unsigned n, unsigned y0, unsigned y1) {
   unsigned c3cont[16], c3ini[16], scont[56], sini[56];  /* camada 3: paleta*2 + extra; secundária: (z-6)*8 + paleta */
   memset(c3cont, 0, sizeof(c3cont));
@@ -498,6 +571,11 @@ static void camada3(const PpuGsCamada3 *c3, const PpuGsTile *tiles, unsigned n, 
         S.ls[b[(t->z - 6u) * 8u + ((t->paleta >> 4) & 7u)]++] = (uint16_t)i;
     }
   }
+  /* só a tela nativa (a camada 3 não tem colunas extras; revisão 2 de 05/12/2026, Gemini) */
+  if (S.esq | S.dir) recorte(0, 256, y0, y1);
+  /* a textura dos índices: a área dos OBJ, na coluna do quadro (x + S.dx) */
+  const unsigned tw = S.larg > 256u ? 9u : 8u;
+  const int u0 = ((int)S.dx << 4) + 8;
   /* 1. a secundária em índices, no alfa da área dos OBJ (o RGB de lá não muda) */
   ad(R_FRAME_2, frame2_em(S.obj, 0x00ffffffu));
   ad(R_ZBUF_2, zbuf2(1));
@@ -538,10 +616,10 @@ static void camada3(const PpuGsCamada3 *c3, const PpuGsTile *tiles, unsigned n, 
     /* a secundária com a cor k, só nos pontos marcados (DATE; o bit 31 não muda) */
     ad(R_FRAME_2, frame2(0x80000000u));
     ad(R_TEST_2, TEST_D(0, 0, 0, 0, 1, ZTST_ALWAYS));
-    ad(R_TEX0_2, TEX0(S.obj / 256u, 4, PSM_T8H, 8, 8, S.clut / 256u + 48u, 1));
-    ad(R_UV, UV(8, ((int)y0 << 4) + 8));
+    ad(R_TEX0_2, TEX0(S.obj / 256u, S.fbw, PSM_T8H, tw, 8, S.clut / 256u + 48u, 1));
+    ad(R_UV, UV(u0, ((int)y0 << 4) + 8));
     ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
-    ad(R_UV, UV((256 << 4) + 8, (((int)y1 + 1) << 4) + 8));
+    ad(R_UV, UV(u0 + (256 << 4), (((int)y1 + 1) << 4) + 8));
     ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
     /* o bit 31 de volta a 1 */
     ad(R_FRAME_2, frame2(0x7fffffffu));
@@ -554,29 +632,77 @@ static void camada3(const PpuGsCamada3 *c3, const PpuGsTile *tiles, unsigned n, 
   ad(R_FRAME_2, frame2(0));
   ad(R_ZBUF_2, zbuf2(0));
   ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
+  if (S.esq | S.dir) recorte_cena(y0, y1);
+}
+
+/* As passadas de plano da classe c (veja PpuGsPlanos): sem gravar o alfa (o bit 31 fica como
+   está); com o teste do alfa do destino quando c > 0 (a classe foi marcada). */
+static void passadas_planos(const PpuGsPlanos *pl, unsigned c, unsigned y0, unsigned y1) {
+  for (unsigned i = 0; i < pl->n; i++) {
+    const PpuGsPlano *q = &pl->p[i];
+    if (q->classe != c || q->plano >= PPU_GS_PLANOS || q->x0 >= q->x1) continue;
+    const unsigned cbp = S.clut2 / 256u + clut2_bloco(q->tipo <= PPU_GS_PALETA_FIXA ? q->tipo : 0u, !q->modo7);
+    ad(R_FRAME_2, frame2(0xff000000u));
+    ad(R_TEX0_2, TEX0(S.plano[q->plano] / 256u, 6, PSM_T8, 9, 8, cbp, 1));
+    ad(R_PRIM, PRIM_SPRITE(1, 0));
+    for (unsigned pass = 0; pass < (q->modo7 ? 1u : 2u); pass++) {
+      const unsigned z = q->modo7 ? q->z_lo : pass ? q->z_hi : q->z_lo;
+      const u64x t = q->modo7 ? TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER)
+                              : TEST(1, ATST_EQUAL, pass ? 0x80 : 0x40, 1, ZTST_GREATER);
+      ad(R_TEST_2, c ? (t | (1ull << 14)) : t);  /* DATE, DATM 0 */
+      ad(R_UV, UV(((q->x0 + PPU_GS_X0) << 4) + 8, ((int)y0 << 4) + 8));
+      ad(R_XYZ2, XYZ(q->x0, (int)y0, z));
+      ad(R_UV, UV(((q->x1 + PPU_GS_X0) << 4) + 8, (((int)y1 + 1) << 4) + 8));
+      ad(R_XYZ2, XYZ(q->x1, (int)y1 + 1, z));
+    }
+  }
+  ad(R_FRAME_2, frame2(c ? 0x80000000u : 0u));
+  ad(R_TEST_2, c ? TEST_D(1, ATST_GREATER, 0, 0, 1, ZTST_GREATER) : TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
 }
 
 static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
                     const uint32_t *normal, const uint32_t *fundo_paleta, const uint32_t *fixa_paleta,
-                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan, const PpuGsCamada3 *c3) {
+                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan, const PpuGsCamada3 *c3,
+                    const PpuGsPlanos *pl) {
   (void)ctx;
   if (!S.pronto || y0 > y1 || y1 >= LINHAS) return;
   comeca_quadro(p);
   if (!apagada) cluts(normal, fundo_paleta, fixa_paleta);
-  /* a faixa: recorte, fundo e Z do fundo */
-  ad(R_SCISSOR_2, SCISSOR(0, 255, y0, y1));
+  /* o quadro todo preto onde não há cena (16:9 nas pontas da fase; tela apagada) */
   ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
   ad(R_PRIM, PRIM_SPRITE(0, 0));
-  ad(R_RGBAQ, (u64x)((apagada ? 0 : fundo) & 0xffffffu) | 0x80000000ull);
-  ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
-  ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  if (apagada || S.esq < S.dx || S.dir < S.dx) {
+    recorte(-(int)S.dx, 256 + (int)S.dx, y0, y1);
+    ad(R_RGBAQ, 0x80000000ull);
+    ad(R_XYZ2, XYZ(-(int)S.dx, (int)y0, Z_FUNDO));
+    ad(R_XYZ2, XYZ(256 + (int)S.dx, (int)y1 + 1, Z_FUNDO));
+  }
   if (apagada) return;
+  /* a faixa: recorte da cena, fundo e Z do fundo */
+  recorte_cena(y0, y1);
+  ad(R_RGBAQ, (u64x)(fundo & 0xffffffu) | 0x80000000ull);
+  ad(R_XYZ2, XYZ(-(int)S.esq, (int)y0, Z_FUNDO));
+  ad(R_XYZ2, XYZ(256 + (int)S.dir, (int)y1 + 1, Z_FUNDO));
   /* janela de cor: o fundo sem mistura nas colunas dela */
   if (jan && jan->sem_mistura) {
     ad(R_RGBAQ, (u64x)(jan->fundo_sem_mistura & 0xffffffu) | 0x80000000ull);
     for (unsigned y = y0; y <= y1; y++) trechos(jan->sem_mistura[y], y);
   }
-  if (!n) return;
+  /* planos: as linhas da faixa sobem antes (PSMT8, 384 por linha) */
+  const bool planos = pl && pl->n && S.clut2;
+  if (planos) {
+    cluts_planos();
+    bool sobe[PPU_GS_PLANOS] = {false, false};
+    for (unsigned i = 0; i < pl->n; i++)
+      if (pl->p[i].plano < PPU_GS_PLANOS) sobe[pl->p[i].plano] = true;
+    const unsigned nl = y1 - y0 + 1u;
+    for (unsigned k = 0; k < PPU_GS_PLANOS; k++)
+      if (sobe[k] && pl->linhas[k])
+        memcpy(imagem(S.plano[k] / 256u, 6, PSM_T8, 0, y0, PPU_GS_COLUNAS, nl, (PPU_GS_COLUNAS / 16u) * nl),
+               pl->linhas[k][y0], (size_t)PPU_GS_COLUNAS * nl);
+    ad(R_TEXFLUSH, 0);
+  }
+  if (!n && !planos) return;
   /* os tiles, agrupados pela classe da janela e pela paleta (uma TEX0 por grupo) */
   unsigned cont[GRUPOS], ini[GRUPOS];
   memset(cont, 0, sizeof(cont));
@@ -586,28 +712,46 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   for (unsigned i = 0; i < n; i++) S.ordem[ini[grupo(&tiles[i])]++] = (uint16_t)i;
   ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
   ad(R_PRIM, PRIM_SPRITE(1, 0));
-  unsigned classe = 0;
-  bool valida = true;
-  for (unsigned g = 0, i = 0; g < GRUPOS && i < n; g++) {
-    unsigned c = cont[g];
-    if (!c) continue;
-    if (g / 72u != classe) {  /* tiles de uma classe com janela (a ppu_gs.c manda a máscara) */
-      classe = g / 72u;
-      valida = jan && classe <= jan->n;
-      if (valida) marca_classe(jan->classe[classe - 1u], y0, y1);
+  bool marcou = false;
+  int recorte_atual = 1;  /* 1 = cena, 0 = tela nativa (a camada 3) */
+  for (unsigned c = 0, i = 0; c < 7u; c++) {
+    unsigned ntiles = 0;
+    for (unsigned g = c * 72u; g < c * 72u + 72u; g++) ntiles += cont[g];
+    bool tem_plano = false;
+    for (unsigned k = 0; planos && k < pl->n; k++) tem_plano = tem_plano || pl->p[k].classe == c;
+    if (!ntiles && !tem_plano) continue;
+    if (c) {  /* tiles de uma classe com janela (a ppu_gs.c manda a máscara) */
+      if (!jan || c > jan->n) { i += ntiles; continue; }
+      if (!recorte_atual) { recorte_cena(y0, y1); recorte_atual = 1; }  /* a marca vale na cena toda */
+      marca_classe(jan->classe[c - 1u], y0, y1);
+      marcou = true;
     }
-    if (!valida) { i += c; continue; }
-    const unsigned tipo = (g % 72u) / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
-    unsigned tbp, tbw, tw, th, sh, cbp;
-    if (kind == 0) { tbp = S.c2 / 256u; tbw = 8; tw = 9; th = 9; sh = 6; cbp = 8u + pal; }
-    else if (kind == 1) { tbp = S.c4 / 256u; tbw = 4; tw = 8; th = 9; sh = 5; cbp = pal; }
-    else { tbp = S.cx / 256u; tbw = 2; tw = 7; th = 5; sh = 4; cbp = 8u + pal; }
-    cbp += 16u * tipo;  /* 16-31 mistura do fundo, 32-47 mistura com a cor fixa */
-    ad(R_TEX0_2, TEX0(tbp, tbw, PSM_T4, tw, th, S.clut / 256u + cbp, 1));
-    emite_tiles(tiles, &S.ordem[i], c, tw, th, sh);
-    i += c;
+    for (unsigned g = c * 72u; g < c * 72u + 72u; g++) {
+      const unsigned k = cont[g];
+      if (!k) continue;
+      const unsigned tipo = (g % 72u) / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
+      unsigned tbp, tbw, tw, th, sh, cbp;
+      if (kind == 0) { tbp = S.c2 / 256u; tbw = 8; tw = 9; th = 9; sh = 6; cbp = 8u + pal; }
+      else if (kind == 1) { tbp = S.c4 / 256u; tbw = 4; tw = 8; th = 9; sh = 5; cbp = pal; }
+      else { tbp = S.cx / 256u; tbw = 2; tw = 7; th = 5; sh = 4; cbp = 8u + pal; }
+      cbp += 16u * tipo;  /* 16-31 mistura do fundo, 32-47 mistura com a cor fixa */
+      /* 2 bpp = camada 3: só na tela nativa (PpuWindows_Clear) */
+      const int r = kind == 1 || !(S.esq | S.dir) ? 1 : 0;  /* sem colunas extras na cena: o mesmo */
+      if (r != recorte_atual) {
+        if (r) recorte_cena(y0, y1); else recorte(0, 256, y0, y1);
+        recorte_atual = r;
+      }
+      ad(R_TEX0_2, TEX0(tbp, tbw, PSM_T4, tw, th, S.clut / 256u + cbp, 1));
+      emite_tiles(tiles, &S.ordem[i], k, tw, th, sh);
+      i += k;
+    }
+    if (tem_plano) {
+      if (!recorte_atual) { recorte_cena(y0, y1); recorte_atual = 1; }
+      passadas_planos(pl, c, y0, y1);
+    }
   }
-  if (classe) {
+  if (!recorte_atual) recorte_cena(y0, y1);
+  if (marcou) {
     /* o bit 31 (alfa) da faixa de volta a 1, como o resto do quadro (revisão 1: a
        textura não fica com alfa 0 nas colunas visíveis); depois o quadro inteiro de novo */
     ad(R_FRAME_2, frame2(0x7fffffffu));
@@ -615,8 +759,8 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
     ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
     ad(R_PRIM, PRIM_SPRITE(0, 0));
     ad(R_RGBAQ, 0x80000000ull);
-    ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
-    ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+    ad(R_XYZ2, XYZ(-(int)S.dx, (int)y0, Z_FUNDO));
+    ad(R_XYZ2, XYZ(256 + (int)S.dx, (int)y1 + 1, Z_FUNDO));
     ad(R_FRAME_2, frame2(0));
     ad(R_ZBUF_2, zbuf2(0));
     ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
@@ -624,27 +768,30 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   if (c3 && c3->n) camada3(c3, tiles, n, y0, y1);
 }
 
-/* Uma passada só: o objBuffer do motor (x0..x1-1) vira pontos CT32 com o Z no alfa. As
-   colunas sobem em múltiplos de 4 (uma qw); as de fora de x0..x1 ficam zeradas. */
-static void p_obj(void *ctx, unsigned y, const PpuZbufType *o, unsigned x0, unsigned x1,
+/* Uma passada só: o objBuffer do motor (x0..x1-1) vira pontos CT32 com o Z no alfa, na
+   coluna do quadro (x + S.dx). As colunas sobem em múltiplos de 4 (uma qw); as de fora de
+   x0..x1 ficam zeradas. */
+static void p_obj(void *ctx, unsigned y, const PpuZbufType *o, int x0, int x1,
                   const uint32_t *cores, const uint32_t *cor_x) {
   (void)ctx;
-  if (!S.pronto || y >= LINHAS || x0 >= x1 || x1 > 256u) return;
-  const unsigned a0 = x0 & ~3u, a1 = (x1 + 3u) & ~3u;
+  const int dx = (int)S.dx;
+  if (!S.pronto || y >= LINHAS || x0 >= x1 || x0 < -dx || x1 > 256 + dx) return;
+  const unsigned c0 = (unsigned)(x0 + dx), c1 = (unsigned)(x1 + dx);
+  const unsigned a0 = c0 & ~3u, a1 = (c1 + 3u) & ~3u;
   uint32_t *d = S.objpix[y];
   unsigned ult = 0;
   bool algum = false;
-  for (unsigned x = a0; x < x0; x++) d[x] = 0;
-  for (unsigned x = x0; x < x1; x++) {
-    const unsigned v = o[x], i = v & 0xffu;
-    if (!i) { d[x] = 0; continue; }
+  for (unsigned c = a0; c < c0; c++) d[c] = 0;
+  for (int x = x0; x < x1; x++) {
+    const unsigned v = o[x], i = v & 0xffu, c = (unsigned)(x + dx);
+    if (!i) { d[c] = 0; continue; }
     const unsigned zz = v >> 8;
-    d[x] = ((cor_x ? cor_x[x] : cores[i]) & 0xffffffu) | ((uint32_t)zz << 24);
+    d[c] = ((cor_x ? cor_x[x] : cores[i]) & 0xffffffu) | ((uint32_t)zz << 24);
     if (zz != ult) { S.z_obj[zz >> 5] |= 1u << (zz & 31u); ult = zz; }
     algum = true;
   }
   if (!algum) return;
-  for (unsigned x = x1; x < a1; x++) d[x] = 0;
+  for (unsigned c = c1; c < a1; c++) d[c] = 0;
   S.ox0[y] = (uint16_t)a0;
   S.ox1[y] = (uint16_t)a1;
   S.tem_obj[y] = 1;
@@ -662,7 +809,8 @@ static void p_fim(void *ctx) {
     S.quadro = true;
     estado();
   }
-  ad(R_SCISSOR_2, SCISSOR(0, 255, 0, LINHAS - 1));
+  const int dx = (int)S.dx;
+  recorte(-dx, 256 + dx, 0, LINHAS - 1);
   /* OBJ: os trechos de linhas com OBJ sobem como textura CT32 com o Z no alfa (só as
      colunas usadas, as linhas vazias entre eles com até OBJ_VAO linhas entram zeradas);
      depois uma passada por Z (alfa igual) em cada trecho, com o teste de Z "maior" */
@@ -685,7 +833,7 @@ static void p_fim(void *ctx) {
   }
   for (unsigned k = 0; k < nt; k++) {
     const unsigned u0 = tx0[k], w = tx1[k] - u0, nl = tb[k] - ta[k] + 1u;
-    uint32_t *d = (uint32_t *)imagem(S.obj / 256u, 4, PSM_CT32, u0, ta[k], w, nl, (w * nl) / 4u);
+    uint32_t *d = (uint32_t *)imagem(S.obj / 256u, S.fbw, PSM_CT32, u0, ta[k], w, nl, (w * nl) / 4u);
     for (unsigned y = ta[k]; y <= tb[k]; y++, d += w) {
       if (!S.tem_obj[y]) { memset(d, 0, w * 4u); continue; }
       const unsigned a = S.ox0[y] - u0, b = S.ox1[y] - u0;
@@ -697,29 +845,39 @@ static void p_fim(void *ctx) {
   }
   if (nt) {
     ad(R_TEXFLUSH, 0);
-    ad(R_TEX0_2, TEX0(S.obj / 256u, 4, PSM_CT32, 8, 8, 0, 0));
+    ad(R_TEX0_2, TEX0(S.obj / 256u, S.fbw, PSM_CT32, S.larg > 256u ? 9 : 8, 8, 0, 0));
     for (unsigned zz = 1; zz < 256u; zz++) {
       if (!(S.z_obj[zz >> 5] & (1u << (zz & 31u)))) continue;
       ad(R_TEST_2, TEST(1, ATST_EQUAL, zz, 1, ZTST_GREATER));
       ad(R_PRIM, PRIM_SPRITE(1, 0));
       for (unsigned k = 0; k < nt; k++) {
-        const int x0 = tx0[k], x1 = tx1[k], y0 = ta[k], y1 = tb[k] + 1;
-        ad(R_UV, UV((x0 << 4) + 8, (y0 << 4) + 8));
-        ad(R_XYZ2, XYZ(x0, y0, zz));
-        ad(R_UV, UV((x1 << 4) + 8, (y1 << 4) + 8));
-        ad(R_XYZ2, XYZ(x1, y1, zz));
+        const int c0 = tx0[k], c1 = tx1[k], y0 = ta[k], y1 = tb[k] + 1;
+        ad(R_UV, UV((c0 << 4) + 8, (y0 << 4) + 8));
+        ad(R_XYZ2, XYZ(c0 - dx, y0, zz));
+        ad(R_UV, UV((c1 << 4) + 8, (y1 << 4) + 8));
+        ad(R_XYZ2, XYZ(c1 - dx, y1, zz));
       }
     }
   }
   g_t.obj += cpu_ticks() - t0;
   memset(S.z_obj, 0, sizeof(S.z_obj));
-  /* linhas do desenhador de software (o renderBuffer), por cima de tudo */
+  /* linhas do desenhador de software (o renderBuffer), por cima de tudo: o quadro todo
+     (S.larg colunas, até um múltiplo de 4) */
+  const unsigned w = (S.larg + 3u) & ~3u;
   for (unsigned y = 0; y < LINHAS;) {
     if (!S.soft[y]) { y++; continue; }
     unsigned y1 = y;
     while (y1 + 1u < LINHAS && S.soft[y1 + 1u]) y1++;
     const unsigned nl = y1 - y + 1u;
-    memcpy(imagem(S.alvo / 256u, 4, PSM_CT32, 0, y, 256, nl, 64u * nl), S.linhas + y * 256u, 1024u * nl);
+    uint32_t *d = (uint32_t *)imagem(S.alvo / 256u, S.fbw, PSM_CT32, 0, y, w, nl, (w / 4u) * nl);
+    if (w == S.pitch) {
+      memcpy(d, S.linhas + y * S.pitch, 4u * w * nl);
+    } else {  /* só as S.larg colunas da linha; o resto até o múltiplo de 4 sobe zerado (revisão 2) */
+      for (unsigned k = 0; k < nl; k++) {
+        memcpy(d + k * w, S.linhas + (y + k) * S.pitch, 4u * S.larg);
+        memset(d + k * w + S.larg, 0, 4u * (w - S.larg));
+      }
+    }
     for (unsigned k = y; k <= y1; k++) S.soft[k] = 0;
     y = y1 + 1u;
   }
@@ -730,13 +888,17 @@ static void p_fim(void *ctx) {
 }
 
 void smw_gs_sobe_ret(const uint32_t *pix, unsigned pitch, unsigned x, unsigned y, unsigned w, unsigned h) {
-  if (!S.pronto || !w || !h || x >= 256u || y >= LINHAS || pitch < 256u) return;
-  if (w > 256u - x) w = 256u - x;
+  if (!S.pronto || !w || !h || x >= S.larg || y >= LINHAS || pitch < S.larg) return;
+  if (w > S.larg - x) w = S.larg - x;
   if (h > LINHAS - y) h = LINHAS - y;
   w = (w + 3u) & ~3u;  /* CT32: 4 pontos = 1 qw (quem chama preenche até o múltiplo de 4) */
-  if (x + w > 256u) x = 256u - w;
-  u64x *d = imagem(S.alvo / 256u, 4, PSM_CT32, x, y, w, h, (w * h + 3u) / 4u);
-  for (unsigned r = 0; r < h; r++) memcpy((uint32_t *)d + r * w, pix + (y + r) * pitch + x, w * 4u);
+  if (x + w > S.larg) x = S.larg > w ? S.larg - w : 0;
+  u64x *d = imagem(S.alvo / 256u, S.fbw, PSM_CT32, x, y, w, h, (w * h + 3u) / 4u);
+  const unsigned n = w < pitch - x ? w : pitch - x;  /* sem ler além da linha (revisão 2) */
+  for (unsigned r = 0; r < h; r++) {
+    memcpy((uint32_t *)d + r * w, pix + (y + r) * pitch + x, n * 4u);
+    if (n < w) memset((uint32_t *)d + r * w + n, 0, (w - n) * 4u);
+  }
   ad(R_TEXFLUSH, 0);
   fecha_ad();
   envia_e_devolve();

@@ -132,14 +132,18 @@ para o código): `../INSTRUÇÕES IA/Referências SNES/`. Não existe `CHECKLIST
   argumento como `--base`). Arquivo novo só entra no diff com `git add -N <arquivo>`.
 - **Contagem para um desenho pelo GS:** `python3 testes/contar_linhas_gs.py "../ROM/Super Mario
   World (USA).zip"` (só mede; regras no começo do `testes/contar_linhas_gs.c`).
-- **60 imagens por segundo (12/2026, em teste, L2+R2+R1, começa desligado):** `modo60` no
-  `main.c` e `ritmo_proxima60` no `ritmo.c` (testes/ritmo.c simula).
-- **Desenho pelo GS (12/2026, em teste, L2+R2+L1, começa desligado, só no 4:3):**
-  `Fonte/engine/src/snes/ppu_gs.c` decide cada linha (`PpuGsLinhaVaiPeloGs`) e monta faixas,
-  tiles e OBJ; `Fonte/ps2/gs_ps2.c` é o alvo no GS (pacotes do GIF no contexto 2). Qualquer
-  mudança nisso: `python3 testes/gs_modelo.py "../ROM/Super Mario World (USA).zip"` (0 linhas
-  diferentes nas 235 salas; também com `--sanitizar --quadros 300`) e a bancada com o medidor
-  ("Medidor GS" no log).
+- **60 imagens por segundo (o padrão com o desenho pelo GS, desde a segunda leva de 12/2026):**
+  `gs_desenho` no `main.c` escolhe `ritmo_proxima60` (60) ou `ritmo_proxima` (30, no EE) no
+  `ritmo.c` (testes/ritmo.c simula). Os atalhos de teste L2+R2+L1/R1 saíram.
+- **Desenho pelo GS (o padrão, 4:3 e 16:9):** `Fonte/engine/src/snes/ppu_gs.c` decide cada linha
+  (`PpuGsLinhaVaiPeloGs`) e monta faixas, tiles, planos (modo 7 e mosaico, uma linha por vez com
+  os registros dela) e OBJ; `Fonte/ps2/gs_ps2.c` é o alvo no GS (pacotes do GIF no contexto 2;
+  Z e OBJ com 384 colunas; os planos e as CLUTs de 256 deles na VRAM da textura das telas, que a
+  abertura também usa). Só liga com o motor de pé (`jogo_rodando`: na tela AJUSTES não há PPU).
+  Qualquer mudança nisso: `python3 testes/gs_modelo.py "../ROM/Super Mario World (USA).zip"` e
+  com `SMW_GS_LARGO=1` (0 linhas diferentes nas 235 salas nos dois; também com `--sanitizar
+  --quadros 300`), o `testes/vram_declaracao.py` (check.sh) e a bancada com o medidor ("Medidor
+  GS" no log).
 
 ## Ciclo de cada tarefa
 1. Ler os arquivos envolvidos e o catálogo de erros.

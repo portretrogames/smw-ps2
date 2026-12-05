@@ -170,7 +170,7 @@ void smw_som_menu(int16_t *stereo, int frames) {
 }
 
 void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, const uint32_t *fundo_vinheta,
-               const uint32_t *fundo_titulo, const uint32_t *fundo_apoio) {
+               const uint32_t *fundo_titulo, const uint32_t *fundo_apoio, uint32_t vram) {
   /* A_START: a vinheta abre (a logo trava FORMATO_VINHETA_TRAVA depois);
      B_START: o titulo; C_START: a tela de apoio. Cada tela abre em circulo
      nos primeiros FORMATO_IRIS_QUADROS e fecha nos ultimos. */
@@ -185,7 +185,8 @@ void smw_intro(GSGLOBAL *gs, bool p480, bool audio_ok, const char *version, cons
   tex.Filter = GS_FILTER_NEAREST;
   tex.TBW = FORMATO_W / 64;
   tex.Mem = (u32 *)cena_px;
-  tex.Vram = gsKit_vram_alloc(gs, gsKit_texture_size(FORMATO_W, FORMATO_H, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+  tex.Vram = vram ? vram : gsKit_vram_alloc(gs, gsKit_texture_size(FORMATO_W, FORMATO_H, GS_PSM_CT32),
+                                             GSKIT_ALLOC_USERBUFFER);
   if (tex.Vram == GSKIT_ALLOC_ERROR) {  /* sem VRAM: vai direto ao jogo */
     smw_log("Abertura: sem VRAM para a textura (VRAM do gsKit ate %lx)", (unsigned long)gs->CurrentPointer);
     return;
