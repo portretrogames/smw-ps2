@@ -64,3 +64,7 @@ tempo diferente. Com essa linha, um erro que só um jogador vê fica fácil de l
 
 **2. SNES no GS:** ver `docs/PENDENCIAS_ESTUDOS_SNES.md` (SNESticle no PS2, MIT; widescreen e MSU-1 do SMW no
 snesrecomp; SMWDisX com o som comentado).
+
+**Feito (05/12/2026):** 1. a cópia do kit na 0.22.0 e o `log_console` do `main.c` com a linha do kit (commit de47816);
+na bancada (SCPH-90001): `PS2: BIOS 2.30 H C 2008-02-20 (ROMVER 0230HC20080220), IOP provavelmente PowerPC
+(SCPH-75000+)`. 2. Feito no ramo de estudo e o que deu certo no main: ver `docs/PENDENCIAS_ESTUDOS_SNES.md`.

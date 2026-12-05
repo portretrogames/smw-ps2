@@ -231,6 +231,15 @@ const uint32_t *PpuGsPaletaFundo(Ppu *ppu);
 /* A mistura de duas cores da CGRAM (a e b, 15 bits) como o desenhador faz
    (PpuBlendRgb): soma ou subtrai, metade se half, com o brilho. */
 uint32_t PpuGsMistura(Ppu *ppu, unsigned a, unsigned b, bool half, bool subtract);
+/* A cor `indice` (0-31, camada 3) misturada com cada cor da tela secundária (o atalho do
+   PpuDrawWholeLine para $2131 = 0x24, PpuPrepareLayer3Palette): i = a cor + cor i (metade
+   se pedida); o 0 = a cor + cor fixa, sem metade. Estudo do SNESticle, 12/2026. */
+const uint32_t *PpuGsPaletaCamada3(Ppu *ppu, unsigned indice);
+/* A mesma paleta (256 cores em saida) com o estado dado: a CGRAM, a cor fixa, $2131 & 0xC0 e o
+   brilho de quando a faixa do desenho pelo GS abriu (ela fecha com a PPU já na linha seguinte;
+   revisão de 05/12/2026). */
+void PpuGsPaletaCamada3De(const uint16_t *cgram, unsigned fixa, unsigned controle, unsigned brilho,
+                          unsigned indice, uint32_t *saida);
 
 /* Port SMW PS2: textura CT32 do GS, R no byte baixo (como a PPU anterior). */
 static inline uint32_t PpuPackRgb(uint32_t r, uint32_t g, uint32_t b) {

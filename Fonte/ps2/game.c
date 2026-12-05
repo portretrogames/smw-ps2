@@ -157,8 +157,17 @@ static void tira_arte(SmwArteMenu *arte) {
   peca_obj(ppu, 0xFA, arte->moeda[2], 4, 0, false), peca_obj(ppu, 0xFA, arte->moeda[2], 4, 8, true);
 }
 
+#ifdef SMW_TESTE_SALA
+/* as salas do SMW vão de 0x000 a 0x1FF (o byte alto vira um bit no carregador; revisão 2) */
+_Static_assert((SMW_TESTE_SALA) >= 0 && (SMW_TESTE_SALA) <= 0x1FF, "SMW_TESTE_SALA: use uma sala de 0x000 a 0x1FF");
+static bool teste_capturando;  /* as cenas dos menus também entram em fases (sem o pulo) */
+#endif
+
 bool smw_capture_scene(unsigned room, uint32_t *dest, SmwArteMenu *arte) {
   static int16_t scratch[SMW_MAX_SAMPLES * 2];
+#ifdef SMW_TESTE_SALA
+  teste_capturando = true;
+#endif
   /* Como o carregador de salas dos testes: logo depois do reset, a sala
      direto no modo 0x11 (carregar fase). */
   void (*hook)(uint8_t *) = before_frame;
@@ -187,6 +196,9 @@ bool smw_capture_scene(unsigned room, uint32_t *dest, SmwArteMenu *arte) {
     if (arte) tira_arte(arte);
   }
   if (arte) arte->ok = ok;
+#ifdef SMW_TESTE_SALA
+  teste_capturando = false;
+#endif
   restart_engine();
   /* O motor novo nao tem o programa de som dos menus (revisao 2). */
   som_menus_ligado = false, som_menus_n = 0, som_menus_pedido = som_menus_porta = 0;
@@ -285,6 +297,24 @@ void smw_frame(uint16_t p1, uint16_t p2, unsigned pads, int16_t *stereo, int sam
   /* v0.14: trapacas (codigos de RAM) antes da logica de cada passo, como o
      Pro Action Replay escreve a cada quadro. */
   if (before_frame) before_frame(g_ram);
+#ifdef SMW_TESTE_SALA
+  /* Só no ELF de teste da bancada (SMW_TESTE_SALA no make, estudo de 12/2026): na primeira
+     vez que o jogo entra numa fase, vai para a sala pedida, como o testes/gs_modelo.c. */
+  static bool teste_sala_feito;
+  if (!teste_sala_feito && !teste_capturando && draw_pixels && misc_game_mode == 0x14) {
+    teste_sala_feito = true;
+    player_xpos = player_ypos = 0;
+    player_current_state = 0;
+    misc_intro_level_flag = 0;
+    flag_use_secondary_entrance = 0;
+    counter_sublevels_entered = 1;
+    ow_players_map[0] = (uint8)((SMW_TESTE_SALA) >> 8);
+    misc_subscreen_exit_entrance_number_lo[0] = (uint8)(SMW_TESTE_SALA);
+    misc_game_mode = 0x11;
+    mirror_mosaic_size_and_bgenable = 0xF0;
+    smw_log("Teste: sala %03X", (unsigned)(SMW_TESTE_SALA));
+  }
+#endif
   LargoAtualiza();
   SmwRunOneFrameOfGame();
   g_snes->runningWhichVersion = 0;

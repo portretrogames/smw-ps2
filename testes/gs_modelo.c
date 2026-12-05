@@ -61,8 +61,8 @@ static unsigned texel(const Ppu *p, const PpuGsTile *t, unsigned px, unsigned py
 static inline bool m_bit(const PpuGsMascara m, unsigned x) { return (m[x >> 5] >> (x & 31u)) & 1u; }
 
 static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
-                    const uint32_t *normal, const uint32_t *fundo_paleta,
-                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan) {
+                    const uint32_t *normal, const uint32_t *fundo_paleta, const uint32_t *fixa_paleta,
+                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan, const PpuGsCamada3 *c3) {
   (void)ctx;
   for (unsigned y = y0; y <= y1; ++y) {
     for (unsigned x = 0; x < 256; ++x) {
@@ -77,7 +77,12 @@ static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   M.tiles += n;
   for (unsigned i = 0; i < n; ++i) {
     const PpuGsTile *t = &tiles[i];
-    const uint32_t *pal = t->tipo == PPU_GS_PALETA_FUNDO ? fundo_paleta : normal;
+    const uint32_t *pal = t->tipo == PPU_GS_PALETA_FUNDO ? fundo_paleta
+                        : t->tipo == PPU_GS_PALETA_FIXA  ? fixa_paleta : normal;
+    if (!pal) {
+      fprintf(stderr, "m_faixa: tile do tipo %u sem a paleta\n", t->tipo);
+      exit(EXIT_FAILURE);
+    }
     if (t->classe && (!jan || t->classe > jan->n || t->classe > 6)) {
       fprintf(stderr, "m_faixa: tile da classe %u sem a máscara\n", t->classe);
       exit(EXIT_FAILURE);
@@ -96,6 +101,62 @@ static void m_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
         if (t->z <= M.zb[y][x]) continue;          /* teste de Z "maior" */
         M.fb[y][x] = pal[(t->paleta + c) & 0xffu];
         M.zb[y][x] = t->z;
+      }
+    }
+  }
+  if (!c3) return;
+  /* camada 3 com a secundária (PpuGsCamada3), como o alvo do PS2 faz: os tiles da
+     secundária pela ordem do Z (os de Z maior por último) */
+  static uint16_t ordem[8192];
+  unsigned ns = 0;
+  for (unsigned z = 0; z < 256u; ++z)
+    for (unsigned i = 0; i < n && ns < 8192u; ++i)
+      if (tiles[i].tipo == PPU_GS_PALETA_FUNDO && tiles[i].z == z) ordem[ns++] = (uint16_t)i;
+  static uint8_t marca[PPU_GS_LINHAS][256];
+  for (unsigned k = 0; k < c3->n; ++k) {
+    const unsigned idx = c3->indice[k];
+    const uint32_t *pk = c3->paleta[k];
+    for (unsigned y = y0; y <= y1; ++y) memset(marca[y], 0, sizeof(marca[y]));
+    for (unsigned i = 0; i < n; ++i) {
+      const PpuGsTile *t = &tiles[i];
+      const bool l3 = t->tipo == PPU_GS_PALETA_NORMAL && t->bpp == 2;
+      if ((l3 || t->tipo == PPU_GS_PALETA_FUNDO) && t->classe) {
+        fprintf(stderr, "m_faixa: camada 3 com a secundária e tile com classe %u\n", t->classe);
+        exit(EXIT_FAILURE);
+      }
+      /* o gs_ps2.c só desenha da secundária tiles de 4 bpp, Z 0x06-0x0C e paletas 0-7 (revisão de
+         05/12/2026, Gemini): o modelo acusa o que o PS2 deixaria de fora */
+      if (t->tipo == PPU_GS_PALETA_FUNDO && (t->bpp != 4 || t->z < 6 || t->z > 12 || t->paleta >= 128)) {
+        fprintf(stderr, "m_faixa: tile da secundária que o GS não desenha (bpp %u z %02x paleta %u)\n",
+                t->bpp, t->z, t->paleta);
+        exit(EXIT_FAILURE);
+      }
+      if (!l3 || (t->paleta & 28u) != (idx & 28u)) continue;
+      for (unsigned py = 0; py < 8; ++py) {
+        int y = t->y + (int)py;
+        if (y < (int)y0 || y > (int)y1) continue;
+        for (unsigned px = 0; px < 8; ++px) {
+          int x = t->x + (int)px;
+          if (x < 0 || x > 255) continue;
+          if (texel(p, t, px, py) != (idx & 3u)) continue;  /* CLUT da marca: só a cor k */
+          if (t->z >= M.zb[y][x]) marca[y][x] = 1;          /* Z "maior ou igual", sem gravar */
+        }
+      }
+    }
+    for (unsigned y = y0; y <= y1; ++y)
+      for (unsigned x = 0; x < 256; ++x)
+        if (marca[y][x]) M.fb[y][x] = pk[0];
+    for (unsigned s = 0; s < ns; ++s) {
+      const PpuGsTile *t = &tiles[ordem[s]];
+      for (unsigned py = 0; py < 8; ++py) {
+        int y = t->y + (int)py;
+        if (y < (int)y0 || y > (int)y1) continue;
+        for (unsigned px = 0; px < 8; ++px) {
+          int x = t->x + (int)px;
+          if (x < 0 || x > 255 || !marca[y][x]) continue;
+          unsigned c = texel(p, t, px, py);
+          if (c) M.fb[y][x] = pk[(t->paleta + c) & 0xffu];
+        }
       }
     }
   }
@@ -266,6 +327,7 @@ int main(int argc, char **argv) {
   alvo.ctx = g_snes->ppu;
   PpuGsLiga(g_snes->ppu, &alvo, true);
   const bool motivos = getenv("SMW_GS_MOTIVOS") != NULL;
+  PpuGsCamada3SempreCopia = getenv("SMW_GS_C3_COPIA") != NULL;
   if (motivos) PpuGsAoSoft = ao_soft;
   M.sala = 0xFFF;
   for (unsigned passo = 0; passo < 1800; ++passo) quadro(entrada_no_passo(passo));

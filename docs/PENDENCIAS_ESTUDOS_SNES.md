@@ -94,3 +94,42 @@ Cópias no PC, só leitura: `~/estudos/iaddis_SNESticle`, `~/estudos/RetroPortin
   ver o MSU-1 como opção de música.
 - **SMWDisX** (github.com/IsoFrieze/SMWDisX): desmontagem do SMW com o **driver de som SPC700 comentado** —
   ajuda no som (o problema do KON e o modo SPU2).
+
+### Situação (05/12/2026)
+
+Pedido do Guilherme: "pode fazer o 1, o 2 faz em sequência e testa e vai me avisando sobre os detalhes mas faz o 2
+separado pra comparação depois dos teste o resultado por positivo aplicados no principal". Os três itens foram feitos
+no ramo `estudo-snes` (pasta `Codigo-estudo-snes`, worktree do git, ao lado do `Codigo`); só o do SNESticle foi
+para o main.
+
+- **SNESticle → feito e aplicado no main** (desenho pelo GS, que continua em teste no L2+R2+L1):
+  - camadas BG1-3 com mistura da cor fixa (sem a tela secundária): paleta pré-misturada (`PPU_GS_PALETA_FIXA`);
+    salas escuras do castelo do Bowser (1BD, 10E) de 0% para 95% das linhas pelo GS, bancada 18,8 → 8,1 ms;
+  - camada 3 com a tela secundária (salas alagadas, `$2131` 0x24 e 0x34): a secundária vira índices no alfa da
+    área dos OBJ e, para cada cor da camada 3, um sprite lê os índices como PSMT8H com a CLUT de 256 daquela cor
+    (a ideia do SNESticle: a cor pelo número numa CLUT do GS); Soda Lake (011) DESENHO+ENVIO 13,9 → 9,7 ms. A
+    primeira tentativa (redesenhar a secundária inteira para cada cor) ficou mais lenta (10,4 ms; catálogo P43);
+  - modelo no PC: 0 linhas diferentes nas 235 salas; linhas pelo GS 21.179.457 → 22.006.010; mistura de camadas
+    no software 941 mil → 115 mil linhas. Sobram a mistura com janela de cor (`cgwsel 22`) e com OBJ na
+    secundária (`TM 04 TS 13`).
+  - Não foram usados os outros arquivos dele (`snppublend_mm.cpp`, `snmask128.cpp`, `convert_vu1.dsm`): as janelas
+    já são máscaras de 256 bits no `ppu_gs.c` e a conversão de cor do quadro não é o gargalo.
+- **snesrecomp → só estudo (licença PolyForm Noncommercial: ler, não copiar):**
+  - 16:9: as 16 regras do `docs/WIDESCREEN_PATTERNS.md` comparadas com o nosso `largo.c`. Já temos o essencial:
+    rolagem da própria PPU, colunas extras com o cenário verdadeiro (Map16), objetos criados e apagados pela área
+    visível maior (`LargoNaTela`, teste `aparecer`), limite de sprites por linha pela cena, jogo do 4:3 intacto.
+    Diferença de escolha: nas pontas da fase eles espelham o cenário; nós deixamos preto (N7, N9). Abertos de
+    antes: A3 e A10.
+  - MSU-1: lá o SMW toca MSU-1 aplicando um patch (o driver MSU-1 em código de SNES) numa cópia da ROM antes de
+    recompilar. Aqui seria escrito em C: trocar a música do SPC por um PCM do pendrive (44,1 kHz estéreo, cabeçalho
+    `MSU1` + ponto de volta) quando o arquivo existir, ler ~176 KB/s sem travar o laço e escolher a numeração das
+    faixas (cada pacote de SMW usa a sua). Não feito: é função nova de jogador (opção nos AJUSTES), decisão do
+    Guilherme.
+- **SMWDisX → só estudo (não foi para o main):** `testes/estudo_som/` no ramo de estudo. O driver de som original
+  (SPC700) rodando no nosso núcleo sai igual ao do blargg (bandas ±0,3 dB, 0,4 ms de atraso, sem deriva): o
+  SPC700 e o `dsp.c` estão fiéis. O player em C (`smw_spc_player.c`) toca as mesmas notas, mas começa 2-31 ms
+  antes e, em 3 das 6 músicas do banco de fase, tem deriva de andamento de até 0,37% (o driver original junta os
+  tiques do contador quando o laço demora e perde o vai-um; o player conta um por vez): nada que se ouça. O driver
+  original no lugar do player (`SMW_SOM_DRIVER=1`, ramo de estudo) funciona, mas no PS2 custa +6,2 ms por passo
+  (LOGICA 2,8 → 9,0 ms) e o jogo cai para 20 imagens por segundo: não compensa. Pendente: no teste sintético do kit,
+  o `dsp.c` ainda difere do SPC_DSP numa nota no pitch máximo (`tom_3fff`, 5,8 dB), e o player chega a 0x37DE.

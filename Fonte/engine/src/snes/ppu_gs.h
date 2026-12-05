@@ -32,7 +32,7 @@
 enum { PPU_GS_LINHAS = 224 };
 
 /* tipo da paleta de um tile */
-enum { PPU_GS_PALETA_NORMAL = 0, PPU_GS_PALETA_FUNDO = 1 };
+enum { PPU_GS_PALETA_NORMAL = 0, PPU_GS_PALETA_FUNDO = 1, PPU_GS_PALETA_FIXA = 2 };
 
 typedef struct PpuGsTile {
   int16_t x, y;          /* canto de cima à esquerda na tela (0-255, 0-223; pode sair dela) */
@@ -60,15 +60,32 @@ typedef struct PpuGsJanelas {
   uint32_t fundo_sem_mistura;         /* a cor do fundo nelas */
 } PpuGsJanelas;
 
+/* Mistura da camada 3 da principal com a tela secundária (as salas alagadas; estudo do
+   SNESticle, 12/2026), por faixa: para cada cor k (índice da CGRAM, 0-31) dos tiles da
+   camada 3, o alvo marca os pontos onde a camada 3 com a cor k é o ponto de cima (os tiles
+   PPU_GS_PALETA_NORMAL de 2 bpp, só os pontos daquela cor, teste de Z "maior ou igual",
+   sem gravar o Z), pinta neles paleta[k][0] (a cor k com a cor fixa) e desenha por cima,
+   só neles, os tiles PPU_GS_PALETA_FUNDO (a tela secundária) do menor Z para o maior, com
+   a paleta paleta[k] (a cor k com cada cor da secundária). Sem classes nesses tiles. */
+typedef struct PpuGsCamada3 {
+  unsigned n;
+  uint8_t indice[24];
+  const uint32_t *paleta[24];
+} PpuGsCamada3;
+
 typedef struct PpuGsAlvo {
   void *ctx;
   /* uma faixa de linhas da tela (0-223): as cores (256, PpuPackRgb, com o brilho), a
      do fundo e os tiles; Z = 0x05 no fundo. apagada: preto (sem tiles). Os tiles saem
      da ppu->vram (ou da g_smw_extra_font), que não muda durante o quadro. janelas: NULL
      ou as máscaras (o fundo usa fundo_sem_mistura nas colunas sem mistura). */
+  /* fixa_paleta (NULL se nenhuma camada usa): as 256 cores da CGRAM já misturadas com a
+     cor fixa, para os tiles PPU_GS_PALETA_FIXA (camadas BG da principal com mistura sem a
+     tela secundária; estudo do SNESticle, 12/2026) */
   void (*faixa)(void *ctx, const Ppu *ppu, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
-                const uint32_t *normal, const uint32_t *fundo_paleta,
-                const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *janelas);
+                const uint32_t *normal, const uint32_t *fundo_paleta, const uint32_t *fixa_paleta,
+                const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *janelas,
+                const PpuGsCamada3 *camada3);
   /* OBJ de uma linha (0-223): os pontos x0..x1-1 (0 <= x0 < x1 <= 256) de o (o objBuffer
      do desenhador a partir da coluna 0 da tela: byte baixo = índice da CGRAM, 0 = sem
      OBJ; byte alto = Z), com as cores da faixa (cores[índice]) ou, se cor_x não for
@@ -92,6 +109,7 @@ enum {
 typedef struct PpuGsInfo {
   unsigned long quadros, linhas_gs, linhas_soft, faixas, tiles, linhas_obj;
   unsigned long linhas_janela;            /* linhas pelo GS com máscara de janela (camadas ou OBJ) */
+  unsigned long cores_camada3;            /* passadas da camada 3 com a secundária (PpuGsCamada3) */
   unsigned long motivos[PPU_GS_MOTIVOS];  /* linhas no software por motivo */
   /* registros da última linha no software (diagnóstico do medidor): $2105, $212C/D,
      $212E/F, $2130, $2131, $2106 e as janelas ($2123-$2125) */
@@ -103,6 +121,9 @@ typedef struct PpuGsInfo {
   uint32_t t_linhas, t_faixas, t_tiles, t_obj, t_fim;
 } PpuGsInfo;
 
+/* Teste no PC: a camada 3 com a secundária sempre com as paletas da cópia do estado de quando a
+   faixa abriu (PpuGsPaletaCamada3De), para conferir que dão o mesmo que as do desenhador. */
+extern bool PpuGsCamada3SempreCopia;
 /* Relógio para medir (no PS2, o Count do EE); NULL = sem medida. */
 extern uint32_t (*PpuGsRelogio)(void);
 /* Teste no PC: chamado em cada linha que fica com o software (NULL = nada). */

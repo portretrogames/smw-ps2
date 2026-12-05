@@ -642,11 +642,12 @@ static uint32_t relogio_ee(void) { return cpu_ticks(); }
    convertidos; fim: o fim do quadro, com a última faixa e os OBJ). As bases recomeçam a
    cada sessão (medidor ligado, GS ligado: o PpuGsLiga zera as contas) e a cada contador
    que voltou para trás (motor refeito); contas em 64 bits (revisão 1). */
-static struct { unsigned long q, gs, soft, tiles, obj, janela, motivos[PPU_GS_MOTIVOS]; } gs_base;
+static struct { unsigned long q, gs, soft, tiles, obj, janela, c3, motivos[PPU_GS_MOTIVOS]; } gs_base;
 static void gs_medidor_recomeca(void) {
   const PpuGsInfo *i = PpuGsInfoLe();
   gs_base.q = i->quadros, gs_base.gs = i->linhas_gs, gs_base.soft = i->linhas_soft;
   gs_base.tiles = i->tiles, gs_base.obj = i->linhas_obj, gs_base.janela = i->linhas_janela;
+  gs_base.c3 = i->cores_camada3;
   memcpy(gs_base.motivos, i->motivos, sizeof(gs_base.motivos));
   PpuGsZeraTempos();
   SmwGsTempos t;
@@ -655,7 +656,8 @@ static void gs_medidor_recomeca(void) {
 static void gs_medidor_log(void) {
   const PpuGsInfo *i = PpuGsInfoLe();
   if (i->quadros < gs_base.q || i->linhas_gs < gs_base.gs || i->linhas_soft < gs_base.soft ||
-      i->tiles < gs_base.tiles || i->linhas_obj < gs_base.obj || i->linhas_janela < gs_base.janela) {
+      i->tiles < gs_base.tiles || i->linhas_obj < gs_base.obj || i->linhas_janela < gs_base.janela ||
+      i->cores_camada3 < gs_base.c3) {
     gs_medidor_recomeca();
     return;
   }
@@ -667,11 +669,12 @@ static void gs_medidor_log(void) {
 #define GS_MS(v) (unsigned)((uint64_t)(v) / d) / 10, (unsigned)((uint64_t)(v) / d) % 10
     smw_log("Medidor GS: linhas %u.%u (faixas %u.%u: tiles %u.%u, sujos %u.%u; OBJ %u.%u) fim %u.%u "
             "(OBJ %u.%u) espera %u.%u MS; por quadro %lu linhas GS, %lu soft, %lu tiles, %lu com OBJ, "
-            "%lu com janela; CLUT %lu vezes",
+            "%lu com janela, %lu cores da camada 3; CLUT %lu vezes",
             GS_MS(i->t_linhas), GS_MS(i->t_faixas), GS_MS(i->t_tiles), GS_MS(t.sujos), GS_MS(i->t_obj),
             GS_MS(i->t_fim), GS_MS(t.obj), GS_MS(t.espera), (i->linhas_gs - gs_base.gs) / q,
             (i->linhas_soft - gs_base.soft) / q, (i->tiles - gs_base.tiles) / q,
-            (i->linhas_obj - gs_base.obj) / q, (i->linhas_janela - gs_base.janela) / q, (unsigned long)t.cluts);
+            (i->linhas_obj - gs_base.obj) / q, (i->linhas_janela - gs_base.janela) / q,
+            (i->cores_camada3 - gs_base.c3) / q, (unsigned long)t.cluts);
 #undef GS_MS
     /* linhas no software na amostra (q quadros), por motivo (os nomes do PPU_GS_MOTIVO_*;
        o total, não a média: um motivo de poucas linhas também aparece; revisão 1) */

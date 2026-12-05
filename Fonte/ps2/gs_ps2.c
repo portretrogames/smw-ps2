@@ -11,7 +11,9 @@
      Z 32 bits 256x224; 2 bpp PSMT4 512x512 (64 tiles por linha); 4 bpp PSMT4 256x512 (32
      por linha); fonte extra PSMT4 128x32 (16 por linha); CLUTs CT32 64x64 (um bloco 8x8
      por paleta de 16: 0-7 4 bpp, 8-15 2 bpp, 16-23 4 bpp da mistura, 24-31 2 bpp da
-     mistura); OBJ CT32 256x224.
+     mistura, 32-39 4 bpp e 40-47 2 bpp da mistura com a cor fixa, 48-51 a CLUT de 256 de uma
+     cor da camada 3 com a secundária, 52-55 e 59-62 as CLUTs "índice" e 56-58 as marcas das
+     cores 1-3 da camada 3); OBJ CT32 256x224 (também rascunho dos índices da secundária).
    Teste de Z "maior" com o Z da ppu_gs.h; teste de alfa tira o índice 0 (alfa 0). */
 #include <stddef.h>
 #include <stdio.h>
@@ -35,8 +37,10 @@ enum {
   R_TEST_2 = 0x48, R_FRAME_2 = 0x4d, R_ZBUF_2 = 0x4f, R_BITBLTBUF = 0x50, R_TRXPOS = 0x51,
   R_TRXREG = 0x52, R_TRXDIR = 0x53
 };
-enum { PSM_CT32 = 0x00, PSM_T4 = 0x14, PSMZ_32 = 0x00 };
-enum { ATST_EQUAL = 4, ATST_GREATER = 6, ZTST_ALWAYS = 1, ZTST_GREATER = 3 };
+enum { PSM_CT32 = 0x00, PSM_T4 = 0x14, PSM_T8H = 0x1b, PSMZ_32 = 0x00 };
+/* blocos das CLUTs "índice" da camada 3 com a secundária (paletas 0-7) */
+static const uint8_t g_bloco_indice[8] = {52, 53, 54, 55, 59, 60, 61, 62};
+enum { ATST_EQUAL = 4, ATST_GREATER = 6, ZTST_ALWAYS = 1, ZTST_GEQUAL = 2, ZTST_GREATER = 3 };
 enum { LINHAS = PPU_GS_LINHAS, Z_FUNDO = 0x05 };
 
 #define TAG(nloop, eop, flg, nreg) ((u64x)(nloop) | ((u64x)(eop) << 15) | ((u64x)(flg) << 58) | ((u64x)(nreg) << 60))
@@ -72,11 +76,13 @@ static struct {
   uint16_t sombra_extra[64 * 8];
   uint8_t sujo2[4096 / 8], lsujo2[64], sujo4[2048 / 8], lsujo4[64];
   bool sujo_extra, tudo_sujo;
-  uint32_t normal[256], fundo[256];
+  uint32_t normal[256], fundo[256], fixa[256];
   bool clut_ok;
   uint32_t clutimg[64 * 64] __attribute__((aligned(16)));
-  /* tiles da faixa, por grupo: 0-7 2 bpp, 8-15 4 bpp, 16-23 fonte extra (+24: mistura) */
+  /* tiles da faixa, por grupo: 0-7 2 bpp, 8-15 4 bpp, 16-23 fonte extra (+24: mistura do
+     fundo; +48: mistura com a cor fixa) */
   uint16_t ordem[8192];
+  uint16_t l3[8192], ls[8192];  /* camada 3 com a secundária: tiles da camada 3 e da secundária */
   /* OBJ da linha y: pontos CT32 (Z no alfa) nas colunas ox0..ox1-1 (múltiplos de 4) */
   uint8_t tem_obj[LINHAS];
   uint16_t ox0[LINHAS], ox1[LINHAS];
@@ -314,19 +320,33 @@ static void paleta_em(unsigned bloco, const uint32_t *cores, unsigned primeiro, 
     c[(e >> 3) * 64u + (e & 7u)] = (e && e < n) ? ((cores[primeiro + e] & 0xffffffu) | 0x80000000u) : 0;
 }
 /* As CLUTs das cores da faixa (sobem só quando mudam). */
-static void cluts(const uint32_t *normal, const uint32_t *fundo) {
+static void cluts(const uint32_t *normal, const uint32_t *fundo, const uint32_t *fixa) {
   bool muda = !S.clut_ok || memcmp(S.normal, normal, sizeof(S.normal)) != 0 ||
-              (fundo && memcmp(S.fundo, fundo, sizeof(S.fundo)) != 0);
+              (fundo && memcmp(S.fundo, fundo, sizeof(S.fundo)) != 0) ||
+              (fixa && memcmp(S.fixa, fixa, sizeof(S.fixa)) != 0);
   if (!muda) return;
   g_t.cluts++;
   memcpy(S.normal, normal, sizeof(S.normal));
   if (fundo) memcpy(S.fundo, fundo, sizeof(S.fundo));
+  if (fixa) memcpy(S.fixa, fixa, sizeof(S.fixa));
   S.clut_ok = true;
   for (unsigned k = 0; k < 8u; k++) {
     paleta_em(k, S.normal, k * 16u, 16);       /* 4 bpp */
     paleta_em(8u + k, S.normal, k * 4u, 4);    /* 2 bpp (BG3) */
     paleta_em(16u + k, S.fundo, k * 16u, 16);  /* mistura do fundo */
     paleta_em(24u + k, S.fundo, k * 4u, 4);
+    paleta_em(32u + k, S.fixa, k * 16u, 16);   /* mistura com a cor fixa */
+    paleta_em(40u + k, S.fixa, k * 4u, 4);
+  }
+  /* marcas da camada 3 com a secundária: só a cor c (1-3) com alfa (1: bit 7 em 0) */
+  for (unsigned c = 1; c <= 3u; c++) {
+    uint32_t *m = clut_bloco(55u + c);
+    for (unsigned e = 0; e < 16u; e++) m[(e >> 3) * 64u + (e & 7u)] = e == c ? 0x01000000u : 0;
+  }
+  /* CLUTs "índice" (camada 3 com a secundária): alfa = paleta*16 + cor, 0 transparente */
+  for (unsigned q = 0; q < 8u; q++) {
+    uint32_t *m = clut_bloco(g_bloco_indice[q]);
+    for (unsigned e = 0; e < 16u; e++) m[(e >> 3) * 64u + (e & 7u)] = e ? (q * 16u + e) << 24 : 0;
   }
   memcpy(imagem(S.clut / 256u, 1, PSM_CT32, 0, 0, 64, 64, 1024), S.clutimg, sizeof(S.clutimg));
   ad(R_TEXFLUSH, 0);
@@ -359,12 +379,35 @@ static void comeca_quadro(const Ppu *p) {
   ad(R_TEXFLUSH, 0);
 }
 
-/* grupo do tile: a classe da janela (0-6), depois o tipo de paleta, o cache e a paleta */
-enum { GRUPOS = 7u * 48u };
+/* grupo do tile: a classe da janela (0-6), depois o tipo de paleta (0-2), o cache e a
+   paleta */
+enum { GRUPOS = 7u * 72u };
 static unsigned grupo(const PpuGsTile *t) {
   unsigned pal = t->bpp == 4 ? (unsigned)t->paleta >> 4 : (unsigned)t->paleta >> 2;
   unsigned g = (t->extra ? 16u : t->bpp == 4 ? 8u : 0u) + (pal & 7u);
-  return (t->classe < 7u ? t->classe : 6u) * 48u + g + (t->tipo == PPU_GS_PALETA_FUNDO ? 24u : 0u);
+  return (t->classe < 7u ? t->classe : 6u) * 72u + g + (t->tipo <= PPU_GS_PALETA_FIXA ? t->tipo : 0u) * 24u;
+}
+
+/* Sprites 8x8 dos tiles da lista, com a TEX0 já posta (cache de tw x th, sh = log2 dos tiles
+   por linha do cache): UV e XYZ2 aos pares (REGLIST). */
+static void emite_tiles(const PpuGsTile *tiles, const uint16_t *lista, unsigned c, unsigned tw, unsigned th,
+                        unsigned sh) {
+  fecha_ad();
+  cabe(c * 2u + 1u);
+  g_pac[g_n++] = TAG(c, 0, 1, 4);
+  g_pac[g_n++] = (u64x)R_UV | ((u64x)R_XYZ2 << 4) | ((u64x)R_UV << 8) | ((u64x)R_XYZ2 << 12);
+  for (unsigned k = 0; k < c; k++) {
+    const PpuGsTile *t = &tiles[lista[k]];
+    const unsigned idx = t->extra ? t->fonte : t->bpp == 4 ? (unsigned)t->fonte >> 4 : (unsigned)t->fonte >> 3;
+    /* o ponto k do sprite pega o texel u0 + k*(u1-u0)/8: começa meio texel para dentro e
+       anda 8 texels. Espelhado anda para trás; o fim ficaria negativo no tile da borda:
+       soma a largura (altura) da textura, que repete. */
+    int u0 = (int)((idx & ((1u << sh) - 1u)) * 8u) << 4, v0 = (int)((idx >> sh) * 8u) << 4, u1, v1;
+    if (t->espelho & 1u) { u0 += (16 << tw) + 120; u1 = u0 - 128; } else { u0 += 8; u1 = u0 + 128; }
+    if (t->espelho & 2u) { v0 += (16 << th) + 120; v1 = v0 - 128; } else { v0 += 8; v1 = v0 + 128; }
+    g_pac[g_n++] = UV(u0, v0); g_pac[g_n++] = XYZ(t->x, t->y, t->z);
+    g_pac[g_n++] = UV(u1, v1); g_pac[g_n++] = XYZ(t->x + 8, t->y + 8, t->z);
+  }
 }
 
 /* Sprites de uma linha (y) nas colunas ligadas de m: XYZ2 aos pares (REGLIST), com o
@@ -420,13 +463,106 @@ static void marca_classe(const PpuGsMascara *m, unsigned y0, unsigned y1) {
   ad(R_PRIM, PRIM_SPRITE(1, 0));
 }
 
+/* Camada 3 com a tela secundária (PpuGsCamada3, estudo do SNESticle, 12/2026), depois dos
+   tiles da faixa. Como o SNESticle (o índice da CGRAM de cada ponto vira cor por uma CLUT de
+   256 no GS): (1) a secundária é desenhada uma vez como índices, no alfa da área dos OBJ
+   (livre até o fim do quadro), do menor Z para o maior (CLUTs "índice": alfa = paleta*16 +
+   cor); (2) para cada cor k da camada 3: o bit 31 do quadro vira 0 onde a camada 3 com a
+   cor k é o ponto de cima (CLUT da marca, teste de Z "maior ou igual", só o bit 31
+   gravado), um sprite da faixa lê os índices da secundária como PSMT8H com a CLUT de 256 da
+   cor k (paleta[k]: o índice 0 é a cor k com a cor fixa) só nesses pontos (DATE) e o bit 31
+   volta a 1. */
+static u64x frame2_em(uint32_t base, uint32_t fbmsk) {
+  return (u64x)(base / 8192u) | (4ull << 16) | ((u64x)PSM_CT32 << 24) | ((u64x)fbmsk << 32);
+}
+static void camada3(const PpuGsCamada3 *c3, const PpuGsTile *tiles, unsigned n, unsigned y0, unsigned y1) {
+  unsigned c3cont[16], c3ini[16], scont[56], sini[56];  /* camada 3: paleta*2 + extra; secundária: (z-6)*8 + paleta */
+  memset(c3cont, 0, sizeof(c3cont));
+  memset(scont, 0, sizeof(scont));
+  for (unsigned i = 0; i < n; i++) {
+    const PpuGsTile *t = &tiles[i];
+    if (t->tipo == PPU_GS_PALETA_NORMAL && t->bpp == 2) c3cont[((t->paleta >> 2) & 7u) * 2u + (t->extra ? 1u : 0u)]++;
+    else if (t->tipo == PPU_GS_PALETA_FUNDO && t->bpp == 4 && t->z >= 6u && t->z <= 12u)
+      scont[(t->z - 6u) * 8u + ((t->paleta >> 4) & 7u)]++;
+  }
+  for (unsigned g = 0, i = 0; g < 16u; g++) { c3ini[g] = i; i += c3cont[g]; }
+  for (unsigned g = 0, i = 0; g < 56u; g++) { sini[g] = i; i += scont[g]; }
+  {
+    unsigned a[16], b[56];
+    memcpy(a, c3ini, sizeof(a));
+    memcpy(b, sini, sizeof(b));
+    for (unsigned i = 0; i < n; i++) {
+      const PpuGsTile *t = &tiles[i];
+      if (t->tipo == PPU_GS_PALETA_NORMAL && t->bpp == 2) S.l3[a[((t->paleta >> 2) & 7u) * 2u + (t->extra ? 1u : 0u)]++] = (uint16_t)i;
+      else if (t->tipo == PPU_GS_PALETA_FUNDO && t->bpp == 4 && t->z >= 6u && t->z <= 12u)
+        S.ls[b[(t->z - 6u) * 8u + ((t->paleta >> 4) & 7u)]++] = (uint16_t)i;
+    }
+  }
+  /* 1. a secundária em índices, no alfa da área dos OBJ (o RGB de lá não muda) */
+  ad(R_FRAME_2, frame2_em(S.obj, 0x00ffffffu));
+  ad(R_ZBUF_2, zbuf2(1));
+  ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
+  ad(R_PRIM, PRIM_SPRITE(0, 0));
+  ad(R_RGBAQ, 0);
+  ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+  ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_ALWAYS));
+  ad(R_PRIM, PRIM_SPRITE(1, 0));
+  for (unsigned g = 0; g < 56u; g++) {
+    if (!scont[g]) continue;
+    ad(R_TEX0_2, TEX0(S.c4 / 256u, 4, PSM_T4, 8, 9, S.clut / 256u + g_bloco_indice[g & 7u], 1));
+    emite_tiles(tiles, &S.ls[sini[g]], scont[g], 8, 9, 5);
+  }
+  ad(R_TEXFLUSH, 0);
+  for (unsigned k = 0; k < c3->n; k++) {
+    const unsigned idx = c3->indice[k], pal3 = (idx >> 2) & 7u, cor = idx & 3u;
+    const uint32_t *pk = c3->paleta[k];
+    if (!cor || (!c3cont[pal3 * 2u] && !c3cont[pal3 * 2u + 1u])) continue;
+    /* CLUT de 256 da cor k (CSM1: os bits 3 e 4 do índice trocados), blocos 48-51 */
+    uint32_t *d = (uint32_t *)imagem(S.clut / 256u, 1, PSM_CT32, 32, 32, 16, 16, 64);
+    for (unsigned i = 0; i < 256u; i++)
+      d[(i & ~0x18u) | ((i & 0x10u) >> 1) | ((i & 0x08u) << 1)] = (pk[i] & 0xffffffu) | 0x80000000u;
+    ad(R_TEXFLUSH, 0);
+    /* marca */
+    ad(R_FRAME_2, frame2(0x7fffffffu));
+    ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GEQUAL));
+    ad(R_PRIM, PRIM_SPRITE(1, 0));
+    if (c3cont[pal3 * 2u]) {
+      ad(R_TEX0_2, TEX0(S.c2 / 256u, 8, PSM_T4, 9, 9, S.clut / 256u + 55u + cor, 1));
+      emite_tiles(tiles, &S.l3[c3ini[pal3 * 2u]], c3cont[pal3 * 2u], 9, 9, 6);
+    }
+    if (c3cont[pal3 * 2u + 1u]) {
+      ad(R_TEX0_2, TEX0(S.cx / 256u, 2, PSM_T4, 7, 5, S.clut / 256u + 55u + cor, 1));
+      emite_tiles(tiles, &S.l3[c3ini[pal3 * 2u + 1u]], c3cont[pal3 * 2u + 1u], 7, 5, 4);
+    }
+    /* a secundária com a cor k, só nos pontos marcados (DATE; o bit 31 não muda) */
+    ad(R_FRAME_2, frame2(0x80000000u));
+    ad(R_TEST_2, TEST_D(0, 0, 0, 0, 1, ZTST_ALWAYS));
+    ad(R_TEX0_2, TEX0(S.obj / 256u, 4, PSM_T8H, 8, 8, S.clut / 256u + 48u, 1));
+    ad(R_UV, UV(8, ((int)y0 << 4) + 8));
+    ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+    ad(R_UV, UV((256 << 4) + 8, (((int)y1 + 1) << 4) + 8));
+    ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+    /* o bit 31 de volta a 1 */
+    ad(R_FRAME_2, frame2(0x7fffffffu));
+    ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
+    ad(R_PRIM, PRIM_SPRITE(0, 0));
+    ad(R_RGBAQ, 0x80000000ull);
+    ad(R_XYZ2, XYZ(0, (int)y0, Z_FUNDO));
+    ad(R_XYZ2, XYZ(256, (int)y1 + 1, Z_FUNDO));
+  }
+  ad(R_FRAME_2, frame2(0));
+  ad(R_ZBUF_2, zbuf2(0));
+  ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
+}
+
 static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t fundo, bool apagada,
-                    const uint32_t *normal, const uint32_t *fundo_paleta, const PpuGsTile *tiles, unsigned n,
-                    const PpuGsJanelas *jan) {
+                    const uint32_t *normal, const uint32_t *fundo_paleta, const uint32_t *fixa_paleta,
+                    const PpuGsTile *tiles, unsigned n, const PpuGsJanelas *jan, const PpuGsCamada3 *c3) {
   (void)ctx;
   if (!S.pronto || y0 > y1 || y1 >= LINHAS) return;
   comeca_quadro(p);
-  if (!apagada) cluts(normal, fundo_paleta);
+  if (!apagada) cluts(normal, fundo_paleta, fixa_paleta);
   /* a faixa: recorte, fundo e Z do fundo */
   ad(R_SCISSOR_2, SCISSOR(0, 255, y0, y1));
   ad(R_TEST_2, TEST(0, 0, 0, 1, ZTST_ALWAYS));
@@ -446,7 +582,7 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   memset(cont, 0, sizeof(cont));
   if (n > sizeof(S.ordem) / sizeof(S.ordem[0])) n = sizeof(S.ordem) / sizeof(S.ordem[0]);
   for (unsigned i = 0; i < n; i++) cont[grupo(&tiles[i])]++;
-  for (unsigned g = 0, i = 0; g < GRUPOS; g++) { ini[g] = i; i += cont[g]; }  /* 336: pouco por faixa */
+  for (unsigned g = 0, i = 0; g < GRUPOS; g++) { ini[g] = i; i += cont[g]; }  /* 504: pouco por faixa */
   for (unsigned i = 0; i < n; i++) S.ordem[ini[grupo(&tiles[i])]++] = (uint16_t)i;
   ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
   ad(R_PRIM, PRIM_SPRITE(1, 0));
@@ -455,35 +591,21 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
   for (unsigned g = 0, i = 0; g < GRUPOS && i < n; g++) {
     unsigned c = cont[g];
     if (!c) continue;
-    if (g / 48u != classe) {  /* tiles de uma classe com janela (a ppu_gs.c manda a máscara) */
-      classe = g / 48u;
+    if (g / 72u != classe) {  /* tiles de uma classe com janela (a ppu_gs.c manda a máscara) */
+      classe = g / 72u;
       valida = jan && classe <= jan->n;
       if (valida) marca_classe(jan->classe[classe - 1u], y0, y1);
     }
     if (!valida) { i += c; continue; }
-    const unsigned tipo = (g % 48u) / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
+    const unsigned tipo = (g % 72u) / 24u, kind = (g % 24u) / 8u, pal = g & 7u;
     unsigned tbp, tbw, tw, th, sh, cbp;
     if (kind == 0) { tbp = S.c2 / 256u; tbw = 8; tw = 9; th = 9; sh = 6; cbp = 8u + pal; }
     else if (kind == 1) { tbp = S.c4 / 256u; tbw = 4; tw = 8; th = 9; sh = 5; cbp = pal; }
     else { tbp = S.cx / 256u; tbw = 2; tw = 7; th = 5; sh = 4; cbp = 8u + pal; }
-    if (tipo) cbp += 16u;
+    cbp += 16u * tipo;  /* 16-31 mistura do fundo, 32-47 mistura com a cor fixa */
     ad(R_TEX0_2, TEX0(tbp, tbw, PSM_T4, tw, th, S.clut / 256u + cbp, 1));
-    fecha_ad();
-    cabe(c * 2u + 1u);
-    g_pac[g_n++] = TAG(c, 0, 1, 4);
-    g_pac[g_n++] = (u64x)R_UV | ((u64x)R_XYZ2 << 4) | ((u64x)R_UV << 8) | ((u64x)R_XYZ2 << 12);
-    for (unsigned k = 0; k < c; k++, i++) {
-      const PpuGsTile *t = &tiles[S.ordem[i]];
-      const unsigned idx = t->extra ? t->fonte : t->bpp == 4 ? (unsigned)t->fonte >> 4 : (unsigned)t->fonte >> 3;
-      /* o ponto k do sprite pega o texel u0 + k*(u1-u0)/8: começa meio texel para dentro e
-         anda 8 texels. Espelhado anda para trás; o fim ficaria negativo no tile da borda:
-         soma a largura (altura) da textura, que repete. */
-      int u0 = (int)((idx & ((1u << sh) - 1u)) * 8u) << 4, v0 = (int)((idx >> sh) * 8u) << 4, u1, v1;
-      if (t->espelho & 1u) { u0 += (16 << tw) + 120; u1 = u0 - 128; } else { u0 += 8; u1 = u0 + 128; }
-      if (t->espelho & 2u) { v0 += (16 << th) + 120; v1 = v0 - 128; } else { v0 += 8; v1 = v0 + 128; }
-      g_pac[g_n++] = UV(u0, v0); g_pac[g_n++] = XYZ(t->x, t->y, t->z);
-      g_pac[g_n++] = UV(u1, v1); g_pac[g_n++] = XYZ(t->x + 8, t->y + 8, t->z);
-    }
+    emite_tiles(tiles, &S.ordem[i], c, tw, th, sh);
+    i += c;
   }
   if (classe) {
     /* o bit 31 (alfa) da faixa de volta a 1, como o resto do quadro (revisão 1: a
@@ -499,6 +621,7 @@ static void p_faixa(void *ctx, const Ppu *p, unsigned y0, unsigned y1, uint32_t 
     ad(R_ZBUF_2, zbuf2(0));
     ad(R_TEST_2, TEST(1, ATST_GREATER, 0, 1, ZTST_GREATER));
   }
+  if (c3 && c3->n) camada3(c3, tiles, n, y0, y1);
 }
 
 /* Uma passada só: o objBuffer do motor (x0..x1-1) vira pontos CT32 com o Z no alfa. As

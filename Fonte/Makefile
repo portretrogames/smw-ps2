@@ -16,6 +16,12 @@ endif
 OUT := build/teste_video_$(KIT_TESTE_VIDEO)
 ELF_SAIDA := $(OUT)/SMW.ELF
 endif
+# Estudo de 12/2026 (ramo estudo-snes): ELF de teste da bancada que vai direto para uma sala na primeira
+# vez que o jogo entra numa fase (SMW_TESTE_SALA=0x1BD no ambiente), à parte, em build/teste_sala_<sala>.
+ifneq ($(strip $(SMW_TESTE_SALA)),)
+OUT := build/teste_sala_$(SMW_TESTE_SALA)$(if $(strip $(KIT_TESTE_VIDEO)),_video$(KIT_TESTE_VIDEO))
+ELF_SAIDA := $(OUT)/SMW.ELF
+endif
 ENGINE := $(wildcard engine/src/*.c engine/src/snes/*.c)
 # Todos os .c de ps2/ (um arquivo novo entra sozinho).
 PORT := $(sort $(wildcard ps2/*.c))
@@ -28,7 +34,8 @@ $(OUT)/ps2/%.o: CFLAGS += -Wall -Wextra -Wno-unknown-pragmas
 # Partes do ps2-port-kit (cópia em ../kit, desde 04/12/2026): controle.h (stick), logo3d (vinheta) e
 # teste_video.h (modos do teste na bancada). O resto da camada continua em ps2/ (decisão de 02/12/2026).
 KIT := ../kit
-$(OUT)/ps2/%.o: CPPFLAGS += -I$(KIT)/include $(if $(strip $(KIT_TESTE_VIDEO)),-DKIT_TESTE_VIDEO=$(KIT_TESTE_VIDEO))
+$(OUT)/ps2/%.o: CPPFLAGS += -I$(KIT)/include $(if $(strip $(KIT_TESTE_VIDEO)),-DKIT_TESTE_VIDEO=$(KIT_TESTE_VIDEO)) \
+  $(if $(strip $(SMW_TESTE_SALA)),-DSMW_TESTE_SALA=$(SMW_TESTE_SALA))
 # kit/src/*.c que o Mario usa, com as flags do kit.mk (o kit.mk não entra: o audsrv e os IRX são os daqui)
 KIT_FONTES := logo3d
 OBJECTS += $(addprefix $(OUT)/kit/,$(addsuffix .o,$(KIT_FONTES)))

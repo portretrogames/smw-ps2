@@ -804,6 +804,39 @@ uint32_t PpuGsMistura(Ppu *ppu, unsigned a, unsigned b, bool half, bool subtract
   return PpuBlendRgb(ppu, a, b, half, subtract);
 }
 
+static void PpuPrepareLayer3Palette(Ppu *ppu, unsigned index);
+const uint32_t *PpuGsPaletaCamada3(Ppu *ppu, unsigned indice) {
+  PpuPreparePalette(ppu);
+  PpuPrepareLayer3Palette(ppu, indice & 31u);
+  return ppu->layer3MathRgb[indice & 31u];
+}
+
+/* As tabelas de brilho como as do ppu_runLine ("Cache the brightness computation") e a conta do
+   PpuPrepareLayer3Palette/PpuBlendRgb, com o estado dado. */
+void PpuGsPaletaCamada3De(const uint16_t *cgram, unsigned fixa, unsigned controle, unsigned brilho,
+                          unsigned indice, uint32_t *saida) {
+  uint8_t mult[32 + 31], meia[32 * 2];
+  for (int i = 0; i < 32; i++)
+    meia[i * 2] = meia[i * 2 + 1] = mult[i] = ((i << 3) | (i >> 2)) * brilho / 15;
+  memset(&mult[32], mult[31], 31);
+  const unsigned a = cgram[indice & 31u];
+  const bool menos = (controle & 0x80u) != 0;
+  for (unsigned i = 0; i < 256u; i++) {
+    const unsigned b = i ? cgram[i] : fixa;  /* o 0: a cor fixa, sem metade */
+    unsigned r = a & 31, g = a >> 5 & 31, bl = a >> 10 & 31;
+    const unsigned r2 = b & 31, g2 = b >> 5 & 31, b2 = b >> 10 & 31;
+    if (menos) {
+      r = r >= r2 ? r - r2 : 0;
+      g = g >= g2 ? g - g2 : 0;
+      bl = bl >= b2 ? bl - b2 : 0;
+    } else {
+      r += r2; g += g2; bl += b2;
+    }
+    const uint8_t *map = (i && (controle & 0x40u)) ? meia : mult;
+    saida[i] = PpuPackRgb(map[r], map[g], map[bl]);
+  }
+}
+
 static void PpuPreparePalette(Ppu *ppu) {
   unsigned brightness = PPU_brightness(ppu);
   if (ppu->paletteValid && ppu->paletteBrightness == brightness) return;

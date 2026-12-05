@@ -37,6 +37,13 @@ Escrita do zero neste port (`Fonte/engine/src/largo.c`, `largo.h` e as mudanças
 `g_largo` no motor e na PPU), sem copiar código da tela larga de outros ports. Ela usa a estrutura de
 colunas extras (`extraLeftRight`) que já existia na PPU do snesrev/smw.
 
+## Desenho pelo GS (em teste, 12/2026)
+
+Escrito neste port (`Fonte/engine/src/snes/ppu_gs.c`, `Fonte/ps2/gs_ps2.c`), com a ideia do port do Rock n' Roll
+Racing da Retrogames (tiles 8x8 com o Z da prioridade). A mistura de cor da camada 3 com a tela secundária consulta a
+cor de cada ponto pelo número dela numa CLUT do GS, a ideia do **[SNESticle](https://github.com/iaddis/SNESticle)**
+(emulador de SNES para o PS2, por **Icer Addis**, licença MIT); nenhum código dele foi copiado.
+
 ## Gravador SMW PS2 (v0.11)
 
 Escrito neste port (`Gravador/`): as telas seguem o visual da abertura da Retrogames. Usa duas fontes

@@ -8,7 +8,7 @@
 /* Estado da PPU que vale para uma faixa inteira (linhas seguidas iguais nisto). As
    bordas das janelas não entram: as máscaras de cada linha ficam em G.m. */
 typedef struct Chave {
-  uint8_t inidisp, bgmode, main, sub, mistura, cgadsub_alto, addsub;
+  uint8_t inidisp, bgmode, main, sub, mistura, cgadsub_alto, addsub, mistura_bg, mistura_bg3;
   uint8_t bgXsc[3];
   uint16_t bgTileAdr;
   uint16_t hScroll[3], vScroll[3];
@@ -23,15 +23,19 @@ enum { MAX_TILES = 8192 };
 enum { MISTURA_NAO = 0, MISTURA_SECUNDARIA = 1, MISTURA_FIXA = 2 };
 
 /* máscaras de uma linha (bit = coluna escondida): BG1-3 da principal, BG1-3 da
-   secundária, colunas sem mistura, OBJ da principal */
-enum { M_SUB = 3, M_SEM_MISTURA = 6, M_OBJ = 7, M_TOTAL = 8 };
+   secundária, BG1-3 da principal com a paleta da mistura com a cor fixa (estudo do
+   SNESticle, 12/2026), colunas sem mistura, OBJ da principal. As de 0 a M_OBJ - 1 ficam
+   guardadas por linha na faixa (G.m). */
+enum { M_SUB = 3, M_FIXA = 6, M_SEM_MISTURA = 9, M_OBJ = 10, M_TOTAL = 11 };
 
 typedef struct Linha {
   uint8_t motivo;           /* PPU_GS_MOTIVO_*: por que a linha fica com o software */
   uint8_t mistura;
   bool mistura_obj;         /* OBJ das paletas 4-7 misturam com a secundária ($2131 bit 4) */
-  bool mascaras;            /* alguma das máscaras 0-6 tem bit ligado */
-  uint8_t escritas;         /* bit s: m[s] foi calculada (as outras valem 0, sem memset) */
+  uint8_t mistura_bg;       /* camadas BG1-3 (bits 0-2) com a mistura da cor fixa */
+  bool mistura_bg3;         /* camada 3 com a tela secundária (PpuGsCamada3) */
+  bool mascaras;            /* alguma das máscaras 0 a M_OBJ - 1 tem bit ligado */
+  uint16_t escritas;        /* bit s: m[s] foi calculada (as outras valem 0, sem memset) */
   PpuGsMascara m[M_TOTAL];
 } Linha;
 
@@ -42,7 +46,12 @@ static struct {
   unsigned y0, y1;
   Chave chave;
   bool mascaras;            /* alguma linha da faixa tem máscara */
-  uint32_t normal[256], fundo[256], cor_fixa;
+  uint32_t normal[256], fundo[256], fixa[256], cor_fixa;
+  /* camada 3 com a secundária: o estado de quando a faixa abriu (revisão de 05/12/2026) e as
+     paletas feitas com ele, quando a PPU já mudou ao fechar */
+  uint16_t c3_cgram[256], c3_fixa;
+  uint8_t c3_controle, c3_brilho;
+  uint32_t c3pal[24][256];
   PpuGsTile tiles[MAX_TILES];
   unsigned n;
   uint8_t soft[PPU_GS_LINHAS];
@@ -53,6 +62,7 @@ static struct {
 } G;
 
 uint32_t (*PpuGsRelogio)(void);
+bool PpuGsCamada3SempreCopia;
 void (*PpuGsAoSoft)(const Ppu *ppu, unsigned y);
 
 const PpuGsInfo *PpuGsInfoLe(void) { return &G.info; }
@@ -173,6 +183,8 @@ static bool analisa(const Ppu *p, Linha *L) {
   L->motivo = PPU_GS_MOTIVO_NENHUM;
   L->mistura = MISTURA_NAO;
   L->mistura_obj = false;
+  L->mistura_bg = 0;
+  L->mistura_bg3 = false;
   L->mascaras = false;
   L->escritas = 0;
   if (p->inidisp & 0x80u) return true;  /* tela apagada: preto */
@@ -203,9 +215,28 @@ static bool analisa(const Ppu *p, Linha *L) {
   /* a mistura muda alguma cor? (o atalho do PpuDrawWholeLine, só com as camadas da
      principal, e em alguma coluna) */
   if (math && prevent != 3u && (p->fixedColor != 0 || (p->cgadsub & 0x40u) || soma_sub) && !mascara_vazia(ok)) {
-    /* só a mistura do fundo e a dos OBJ (cada ponto de OBJ das paletas 4-7 com o ponto da
-       secundária, calculado aqui); a das camadas BG fica com o software */
-    if (math & ~0x30u) return L->motivo = PPU_GS_MOTIVO_MISTURA, false;
+    /* a mistura do fundo, a dos OBJ (cada ponto de OBJ das paletas 4-7 com o ponto da
+       secundária, calculado aqui) e a das camadas BG1-3 com a cor fixa: sem a tela
+       secundária somada (ou somada e vazia), o resultado de um ponto só depende da cor
+       dele, então vai por uma paleta pré-misturada, como a do fundo (estudo do SNESticle,
+       12/2026). A das camadas com a tela secundária fica com o software. No modo 1 não
+       há BG4 (o bit 3 não muda nenhum ponto). */
+    if ((math & 7u) && soma_sub) {
+      /* a camada 3 com a tela secundária (as salas alagadas, $2131 = 0x24 ou 0x34): uma
+         passada por cor da camada 3 com a paleta pré-misturada do desenhador
+         (PpuGsPaletaCamada3, veja PpuGsCamada3). Só com o fundo também misturado, a mistura
+         em todas as colunas, sem janela escondendo a camada 3 ou a secundária na linha, sem
+         a camada 3 na secundária e sem OBJ da secundária na linha. */
+      bool ok3 = (math & 7u) == 4u && (math & 0x20u) && prevent == 0u && !(sub & 4u) &&
+                 !((sub & 0x10u) && p->lineHasSprites);
+      if (ok3 && (p->screenWindowed[0] & 4u)) ok3 = mascara_vazia(janela(&g_jan, 2));
+      for (unsigned l = 0; l < 2u && ok3; ++l)
+        if ((sub & (1u << l)) && (p->screenWindowed[1] & (1u << l))) ok3 = mascara_vazia(janela(&g_jan, l));
+      if (!ok3) return L->motivo = PPU_GS_MOTIVO_MISTURA, false;
+      L->mistura_bg3 = true;
+    } else {
+      L->mistura_bg = (uint8_t)(math & 7u);
+    }
     for (unsigned w = 0; w < 8u; ++w) L->m[M_SEM_MISTURA][w] = ~ok[w];
     L->escritas |= 1u << M_SEM_MISTURA;
     if ((math & 0x10u) && p->lineHasSprites) {
@@ -242,11 +273,24 @@ static bool analisa(const Ppu *p, Linha *L) {
     }
   }
   if ((p->mosaic & 0xf0u) && (p->mosaic & usadas & 0x0fu)) return L->motivo = PPU_GS_MOTIVO_MOSAICO, false;
-  for (unsigned l = 0; l < 3u; ++l)
-    if ((main & (1u << l)) && (p->screenWindowed[0] & (1u << l))) {
+  for (unsigned l = 0; l < 3u; ++l) {
+    if (!(main & (1u << l))) continue;
+    const bool jw = (p->screenWindowed[0] & (1u << l)) != 0;
+    if (L->mistura_bg & (1u << l)) {
+      /* duas passadas da camada: a da paleta da cor fixa onde a mistura vale e a da
+         normal nas colunas sem mistura (a janela da camada esconde as duas) */
+      static const PpuGsMascara nada = {0};
+      const uint32_t *jl = jw ? janela(&g_jan, l) : nada, *sem = L->m[M_SEM_MISTURA];
+      for (unsigned w = 0; w < 8u; ++w) {
+        L->m[M_FIXA + l][w] = jl[w] | sem[w];
+        L->m[l][w] = jl[w] | ~sem[w];
+      }
+      L->escritas |= (uint16_t)((1u << l) | (1u << (M_FIXA + l)));
+    } else if (jw) {
       memcpy(L->m[l], janela(&g_jan, l), sizeof(PpuGsMascara));
-      L->escritas |= (uint8_t)(1u << l);
+      L->escritas |= (uint16_t)(1u << l);
     }
+  }
   if ((main & 0x10u) && (p->screenWindowed[0] & 0x10u)) {
     memcpy(L->m[M_OBJ], janela(&g_jan, 4), sizeof(PpuGsMascara));
     L->escritas |= 1u << M_OBJ;
@@ -268,7 +312,9 @@ static void chave_da_linha(const Ppu *p, const Linha *L, Chave *k) {
   k->bgmode = p->bgmode;
   k->main = p->screenEnabled[0] & 7u;
   k->mistura = L->mistura;
-  if (k->mistura) {
+  k->mistura_bg = L->mistura_bg;
+  k->mistura_bg3 = L->mistura_bg3;
+  if (k->mistura || k->mistura_bg) {
     if (k->mistura == MISTURA_SECUNDARIA) k->sub = p->screenEnabled[1] & 7u;
     k->fixedColor = p->fixedColor;
     k->cgadsub_alto = p->cgadsub & 0xc0u;
@@ -337,17 +383,27 @@ static void fecha_faixa(Ppu *p) {
   G.n = 0;
   /* classes: as camadas com a mesma máscara em todas as linhas da faixa */
   PpuGsJanelas jan;
-  uint8_t classe[6] = {0};
+  uint8_t classe[M_SEM_MISTURA] = {0};
+  /* passada normal de uma camada com mistura escondida na faixa toda (a mistura vale em
+     todas as colunas): sem tiles */
+  bool escondida[3] = {false, false, false};
   memset(&jan, 0, sizeof(jan));
   const size_t bytes = (size_t)(G.y1 - G.y0 + 1u) * sizeof(PpuGsMascara);
   if (!apagada && G.mascaras) {
-    for (unsigned s = 0; s < 6u; ++s) {
-      const bool desenha = s < M_SUB ? (k->main & (1u << s)) != 0
-                                     : k->mistura == MISTURA_SECUNDARIA && (k->sub & (1u << (s - M_SUB)));
+    /* no máximo 6 classes: as da secundária (MISTURA_SECUNDARIA, com a secundária somada)
+       e as da cor fixa (sem ela) não aparecem juntas */
+    for (unsigned s = 0; s < M_SEM_MISTURA; ++s) {
+      const bool desenha = s < M_SUB    ? (k->main & (1u << s)) != 0
+                           : s < M_FIXA ? k->mistura == MISTURA_SECUNDARIA && (k->sub & (1u << (s - M_SUB)))
+                                        : (k->mistura_bg & (1u << (s - M_FIXA))) != 0;
       if (!desenha) continue;
-      bool vazia = true;
-      for (unsigned y = G.y0; y <= G.y1 && vazia; ++y) vazia = mascara_vazia(G.m[s][y]);
+      bool vazia = true, toda = true;
+      for (unsigned y = G.y0; y <= G.y1 && (vazia || toda); ++y) {
+        if (!mascara_vazia(G.m[s][y])) vazia = false;
+        if (!mascara_toda(G.m[s][y])) toda = false;
+      }
       if (vazia) continue;
+      if (s < M_SUB && toda && (k->mistura_bg & (1u << s))) { escondida[s] = true; continue; }
       unsigned c = 0;
       while (c < jan.n && memcmp(jan.classe[c] + G.y0, G.m[s] + G.y0, bytes) != 0) ++c;
       if (c == jan.n) jan.classe[jan.n++] = G.m[s];
@@ -365,17 +421,58 @@ static void fecha_faixa(Ppu *p) {
     static const uint8_t hi[3] = {0xC0, 0xB1, 0}, lo[3] = {0x80, 0x71, 0x12};
     for (unsigned l = 0; l < 3; ++l) {
       const uint8_t zh = l == 2 ? bg3hi : hi[l], zl = lo[l];
-      if (k->main & (1u << l)) tiles_camada(p, k, l, G.y0, G.y1, zh, zl, PPU_GS_PALETA_NORMAL, classe[l]);
+      if ((k->main & (1u << l)) && !escondida[l])
+        tiles_camada(p, k, l, G.y0, G.y1, zh, zl, PPU_GS_PALETA_NORMAL, classe[l]);
+      if ((k->main & (1u << l)) && (k->mistura_bg & (1u << l)))
+        tiles_camada(p, k, l, G.y0, G.y1, zh, zl, PPU_GS_PALETA_FIXA, classe[M_FIXA + l]);
       if (k->mistura == MISTURA_SECUNDARIA && (k->sub & (1u << l)))
         tiles_camada(p, k, l, G.y0, G.y1, z_sub(zh), z_sub(zl), PPU_GS_PALETA_FUNDO, classe[M_SUB + l]);
     }
+  }
+  /* camada 3 com a secundária: as cores (índices 0-31) que os tiles da camada 3 têm */
+  static PpuGsCamada3 c3;
+  c3.n = 0;
+  if (!apagada && k->mistura_bg3) {
+    uint32_t usadas = 0;
+    for (unsigned i = 0; i < G.n; ++i) {
+      const PpuGsTile *t = &G.tiles[i];
+      if (t->tipo != PPU_GS_PALETA_NORMAL || t->bpp != 2) continue;
+      const uint16_t *w = t->extra ? &g_smw_extra_font[t->fonte * 8u] : &p->vram[t->fonte];
+      unsigned c1 = 0, c2 = 0, c3b = 0;
+      for (unsigned r = 0; r < 8u; ++r) {
+        const unsigned lo = w[r] & 0xffu, hi = (w[r] >> 8) & 0xffu;
+        c1 |= lo & ~hi; c2 |= ~lo & hi; c3b |= lo & hi;
+      }
+      const unsigned base = t->paleta & 28u;
+      if (c1 & 0xffu) usadas |= 1u << (base + 1u);
+      if (c2 & 0xffu) usadas |= 1u << (base + 2u);
+      if (c3b & 0xffu) usadas |= 1u << (base + 3u);
+    }
+    /* A faixa fecha com a PPU na linha seguinte (revisão de 05/12/2026, ChatGPT e Gemini): com o
+       mesmo estado da faixa, a paleta do desenhador (com o cache dele); senão, a da cópia de
+       quando ela abriu. PpuGsCamada3SempreCopia (testes): sempre a da cópia. */
+    const bool igual = !PpuGsCamada3SempreCopia && p->cgramVersao == k->cgramVersao &&
+                       p->fixedColor == G.c3_fixa && (p->cgadsub & 0xc0u) == G.c3_controle &&
+                       PPU_brightness(p) == G.c3_brilho && p->lastBrightnessMult == G.c3_brilho;
+    for (unsigned i = 0; i < 32u && c3.n < 24u; ++i)
+      if (usadas & (1u << i)) {
+        c3.indice[c3.n] = (uint8_t)i;
+        if (igual) {
+          c3.paleta[c3.n] = PpuGsPaletaCamada3(p, i);
+        } else {
+          PpuGsPaletaCamada3De(G.c3_cgram, G.c3_fixa, G.c3_controle, G.c3_brilho, i, G.c3pal[c3.n]);
+          c3.paleta[c3.n] = G.c3pal[c3.n];
+        }
+        c3.n++;
+      }
+    G.info.cores_camada3 += c3.n;
   }
   G.info.t_tiles += agora() - t0;
   const uint32_t fundo = apagada ? 0 : k->mistura == MISTURA_SECUNDARIA ? G.fundo[0]
                                      : k->mistura == MISTURA_FIXA ? G.cor_fixa : G.normal[0];
   G.alvo->faixa(G.alvo->ctx, p, G.y0, G.y1, fundo, apagada, G.normal,
-                k->mistura == MISTURA_SECUNDARIA ? G.fundo : NULL, G.tiles, G.n,
-                (jan.n || jan.sem_mistura) ? &jan : NULL);
+                k->mistura == MISTURA_SECUNDARIA ? G.fundo : NULL, k->mistura_bg ? G.fixa : NULL, G.tiles, G.n,
+                (jan.n || jan.sem_mistura) ? &jan : NULL, c3.n ? &c3 : NULL);
   G.info.faixas++;
   G.info.tiles += G.n;
   G.info.t_faixas += agora() - t0;
@@ -429,6 +526,20 @@ static bool gs_linha_d(Ppu *p, int line) {
         G.cor_fixa = k.addsub ? G.fundo[0]
                               : PpuGsMistura(p, p->cgram[0], p->fixedColor, (p->cgadsub & 0x40u) != 0,
                                              (p->cgadsub & 0x80u) != 0);
+      /* camadas BG com a cor fixa: o caminho geral do PpuDrawWholeLine (com a secundária
+         somada e vazia, a cor fixa sem metade; sem ela, com metade) */
+      if (k.mistura_bg) {
+        const bool half = (p->cgadsub & 0x40u) && !k.addsub, menos = (p->cgadsub & 0x80u) != 0;
+        for (unsigned i = 0; i < 256u; ++i) G.fixa[i] = PpuGsMistura(p, p->cgram[i], p->fixedColor, half, menos);
+      }
+      /* camada 3 com a secundária: as cores dela só se sabem ao fechar a faixa (os tiles);
+         guarda o estado de agora */
+      if (k.mistura_bg3) {
+        memcpy(G.c3_cgram, p->cgram, sizeof(G.c3_cgram));
+        G.c3_fixa = p->fixedColor;
+        G.c3_controle = p->cgadsub & 0xc0u;
+        G.c3_brilho = PPU_brightness(p);
+      }
     }
   }
   G.y1 = y;
