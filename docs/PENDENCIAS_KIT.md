@@ -46,3 +46,21 @@ Não há 240p 16:9: o 16:9 só existe no 480p (kit 0.9.6). O ELF de verdade não
 - O port ainda não usa o kit (decisão de 02/12). Copiar só `kit/teste_video.h` (um header, sem dependências)
   ou esperar a migração.
 - Os testes de vídeo estão em `testes/video_pcsx2/rodar_modos.sh` (PCSX2) e no `testes/rodar_port_ps2.sh` (bancada).
+
+## Kit 0.22.0 — modelo do PS2 no log + ideias das pesquisas de 04/12/2026
+
+Relatórios: `Playstation 2/_ESTUDO/estudos/pesquisa-ps1-ps2-dev-2026-12-04.md` e `pesquisa-snes-dev-2026-12-04.md`.
+
+**1. Pôr no log qual PS2 está rodando** (`kit/console.h`, só cabeçalho):
+```c
+#include "kit/console.h"
+KitConsole pc; char linha[KIT_CONSOLE_RESUMO_TAM];
+kit_console_ler(&pc);                       /* depois de iniciar o acesso a arquivos */
+printf("%s\n", kit_console_resumo(&pc, linha, sizeof linha));
+```
+Sai, por exemplo: `PS2: BIOS 2.20 E C 2006-09-05 (ROMVER 0220EC20060905), IOP provavelmente PowerPC (SCPH-75000+)`.
+Motivo: do SCPH-75000 em diante o IOP é um PowerPC imitando o processador do PS1; som, CD e memory card podem ter
+tempo diferente. Com essa linha, um erro que só um jogador vê fica fácil de ligar ao modelo dele.
+
+**2. SNES no GS:** ver `docs/PENDENCIAS_ESTUDOS_SNES.md` (SNESticle no PS2, MIT; widescreen e MSU-1 do SMW no
+snesrecomp; SMWDisX com o som comentado).
