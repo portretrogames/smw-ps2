@@ -78,3 +78,19 @@ APU errado. Só importa em modo de comparação ou depuração com o núcleo.
 
 `kit/ferramentas/vram_orcamento.py` + uma declaração do que o Mario põe na VRAM em cada modo. O modelo é do RnRR:
 `ferramentas/vram_exemplo_rnrr.py`. Avisa no PC, antes do console, se um modo não cabe.
+
+## Pesquisa de SNES de 04/12/2026 (relatório: `Playstation 2/_ESTUDO/estudos/pesquisa-snes-dev-2026-12-04.md`)
+
+Cópias no PC, só leitura: `~/estudos/iaddis_SNESticle`, `~/estudos/RetroPortingToolKit_snesrecomp`,
+`~/estudos/fulalas_RNRR`. O agente deste port decide o que vale; antes de copiar código, ver a licença.
+
+- **SNESticle** (MIT, emulador de SNES feito para o PS2, 2004): em `SNESticle/Source/ps2/` está como o autor
+  fez a **mistura de cores do SNES no GS** (`snppublend_gs.cpp`), a mesma mistura com as instruções de 128 bits
+  do EE (`snppublend_mm.cpp`), as janelas com 128 bits (`snmask128.cpp`) e uma conversão de formato no **VU1**
+  (`convert_vu1.dsm`). É a única referência pronta de PPU do SNES no hardware do PS2; MIT deixa reaproveitar
+  código com o aviso de copyright.
+- **snesrecomp** (mesmo autor do psxrecomp; PolyForm Noncommercial) já tem o **Super Mario World** jogável
+  com **widescreen adaptativo** e **MSU-1**: comparar com o nosso 16:9 (o que eles fazem nas bordas das fases) e
+  ver o MSU-1 como opção de música.
+- **SMWDisX** (github.com/IsoFrieze/SMWDisX): desmontagem do SMW com o **driver de som SPC700 comentado** —
+  ajuda no som (o problema do KON e o modo SPU2).
