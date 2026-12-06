@@ -1,5 +1,5 @@
 SUPER MARIO WORLD PARA PLAYSTATION 2
-Retrogames Patos de Minas | v0.18.1 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
+Retrogames Patos de Minas | v0.18.2 (beta) | NTSC 240p/480p | 4:3 ou 16:9 | Português
 
 O QUE VOCÊ PRECISA
 
@@ -343,7 +343,8 @@ descrição do problema.
   Card 1; mc1: é o cartão 2) para o pendrive com o wLaunchELF.
 
 O que fica anotado: a versão do jogo e a da BIOS do console (ROMVER,
-com a região e o tipo provável do processador de entrada e saída),
+com a região, a data e o tipo provável do processador de entrada e
+saída, que indica a família do console, por exemplo "SCPH-75000+"),
 os drivers carregados, onde o jogo e o save foram achados, a escolha
 da tela AJUSTES, cada vídeo testado (com a largura usada: 1280 pontos
 ou a antiga, 512 / 640 no 480p) e se você confirmou a imagem, os saves
@@ -365,6 +366,20 @@ gráficos, mapas e sons vêm da cópia americana de SNES fornecida por
 você. O carregador confere o CRC32 B19ED489 e aceita cabeçalho de
 copiador de 512 bytes. Se houver um arquivo inválido na pasta, o jogo
 continua procurando os outros nomes antes de mostrar o erro.
+
+Mudanças da v0.18.2 (beta):
+- 60 imagens por segundo (eram 30): o GS do PS2 passou a desenhar quase
+  toda a imagem (fases, mapa, título, janelas, mistura de cores, chefes
+  em modo 7 como Iggy, Larry e Bowser, e o mosaico das transições), no
+  4:3 e no 16:9. Poucas linhas, como as de algumas salas alagadas,
+  continuam com o processador principal. Veja VÍDEO E DESEMPENHO.
+- Os testes da v0.18 (L2 + R2 + L1 e L2 + R2 + R1) saíram: os dois
+  viraram o padrão. Se o GS não puder ser usado, o jogo volta sozinho ao
+  desenho antigo, com 30 imagens por segundo.
+- O SMW_LOG.TXT anota a versão, a região e a data da BIOS do PS2 e o
+  tipo provável do processador de entrada e saída, que indica a família
+  do console (por exemplo "SCPH-75000+"), para ajudar quando alguém
+  mandar o log de um problema (veja LOG DO CONSOLE).
 
 Mudanças da v0.18.1 (beta):
 - A tela "Apoie o projeto" e os textos de apoio dizem agora só para

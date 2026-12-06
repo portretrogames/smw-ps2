@@ -2,7 +2,7 @@
 
 Port da Retrogames Patos de Minas baseado no trabalho de engenharia reversa do projeto snesrev/smw. A lógica de Super Mario World é compilada em C para o processador do PS2. Para jogar, o executável lê gráficos, mapas, sons e tabelas de uma cópia americana do cartucho fornecida pelo jogador.
 
-**Versão 0.18.1 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
+**Versão 0.18.2 (beta) · NTSC 240p/480p · 4:3 ou 16:9 · português.** Projeto gratuito, feito por fãs.
 
 - Roda direto no processador do PS2 (não é emulador do SNES inteiro): a lógica do jogo é C compilado para o Emotion Engine.
 - Tela AJUSTES no começo: vídeo 240p (cabo AV, qualquer TV; o recomendado) ou 480p (componente/HDMI), tela 4:3 ou 16:9 e idioma, sempre com os pixels nítidos. Vídeo novo só fica se você confirmar que a imagem apareceu.
@@ -37,7 +37,7 @@ make -C Fonte -j4
 sha256sum APPS/SMW/SMW.ELF
 ```
 
-O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `kit/iop/audsrv/` (PS2SDK com o volume do PCM corrigido e as correções do kit comum dos ports da Retrogames; veja o `LEIA-ME.txt` dessa pasta). A pasta `kit/` é a cópia do kit comum dos ports da Retrogames (ps2-port-kit: o repositório do kit não é publicado, cada port leva a sua cópia; `kit/ORIGEM.txt` diz de qual versão, e a licença está no `kit/README.md`): o Mario usa dela a logomarca 3D da vinheta, o analógico como direcional, os modos de vídeo do teste na bancada, o `audsrv` e a conferência da VRAM. O SHA-256 do ELF da v0.18.1 obtido com o ps2dev v2.0.0 foi `04e6e5ad45f56059da2fada4249d9c29694d33ef3cc047344f38d79d5245592b`.
+O arquivo gerado é `APPS/SMW/SMW.ELF`. O módulo de som `audsrv.irx` é compilado de `kit/iop/audsrv/` (PS2SDK com o volume do PCM corrigido e as correções do kit comum dos ports da Retrogames; veja o `LEIA-ME.txt` dessa pasta). A pasta `kit/` é a cópia do kit comum dos ports da Retrogames (ps2-port-kit: o repositório do kit não é publicado, cada port leva a sua cópia; `kit/ORIGEM.txt` diz de qual versão, e a licença está no `kit/README.md`): o Mario usa dela a logomarca 3D da vinheta, o analógico como direcional, os modos de vídeo do teste na bancada, o `audsrv` e a conferência da VRAM. O SHA-256 do ELF da v0.18.2 obtido com o ps2dev v2.0.0 foi `0410a61d877e2f9abdda8ceaeb84cd6c23a986d8ee968131cf247000e473e6e2`.
 
 ## Gravador SMW PS2 (programa no PC)
 
@@ -147,8 +147,10 @@ cc -std=gnu11 -fsanitize=address,undefined -IFonte/ps2 $(pkg-config --cflags min
 ASAN_OPTIONS=detect_leaks=0 /tmp/smw-opcoes /caminho/da/pasta/com/o/jogo/
 ```
 
-Ritmo do jogo (`Fonte/ps2/ritmo.c`: 60 quadros por segundo, um desenhado e um não), simulado com os tempos medidos
-no console: 30 imagens por segundo sem trancos no 4:3 e no 16:9, pico pago na volta seguinte, e o jogo anda junto com a TV:
+Ritmo do jogo (`Fonte/ps2/ritmo.c`: 60 quadros por segundo). Com o desenho pelo GS (o padrão) todos são desenhados
+(`ritmo_proxima60`: um por quadro da TV; se atrasar, um ou dois passos a mais sem desenho para alcançar a TV); no desenho pelo EE (a reserva sem o
+GS), um desenhado e um não (`ritmo_proxima`). O teste confere os dois e simula o do EE com os tempos medidos no
+console: 30 imagens por segundo sem trancos no 4:3 e no 16:9, pico pago na volta seguinte, e o jogo anda junto com a TV:
 
 ```sh
 cc -std=gnu11 -fsanitize=address,undefined -IFonte/ps2 Fonte/ps2/ritmo.c testes/ritmo.c -lm -o /tmp/smw-ritmo
@@ -268,9 +270,11 @@ ASAN_OPTIONS=detect_leaks=0 /tmp/smw-palavras /caminho/da/pasta/com/o/jogo/
 
 O ícone é gerado por `python3 Fonte/gerar_icone.py`, que reescreve `Fonte/ps2/smw_icon.h`.
 
-Contagem para um futuro desenho pelo GS (só mede, não muda nada): carrega as 235 salas e conta, linha por linha, o que um
-desenho por tiles no GS, como o do port do Rock n' Roll Racing, teria de deixar para o desenhador de software (modo 7,
-mosaico, janelas, mistura de cor...). As regras estão no começo do `testes/contar_linhas_gs.c`:
+Contagem que guiou o desenho pelo GS (01/12/2026; só mede, não muda nada): carrega as 235 salas e conta, linha por
+linha, o que um desenho por tiles no GS como o do port do Rock n' Roll Racing (sem modo 7, mosaico, janelas nem mistura
+de cor) deixaria para o desenhador de software. O desenho pelo GS de hoje faz quase tudo isso; quem confere linha a linha
+o que ainda fica no software é o `gs_modelo.py` (abaixo). As regras da contagem estão no começo do
+`testes/contar_linhas_gs.c`:
 
 ```sh
 python3 testes/contar_linhas_gs.py "/caminho/Super Mario World (USA).zip" --relatorio /tmp/contagem.json
